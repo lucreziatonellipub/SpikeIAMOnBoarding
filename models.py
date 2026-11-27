@@ -6,11 +6,13 @@ from sqlalchemy import (
     ARRAY,
     JSON,
     Boolean,
+    CheckConstraint,
     Column,
     DateTime,
     ForeignKey,
     Index,
     Integer,
+    Numeric,
     String,
     Text,
     text,
@@ -24,6 +26,16 @@ Base = declarative_base()
 
 class OnboardingSession(Base):
     __tablename__ = "onboarding_sessions"
+    __table_args__ = (
+        CheckConstraint(
+            "completeness_score BETWEEN 0 AND 100",
+            name="ck_session_completeness_score",
+        ),
+        CheckConstraint(
+            "criticality_score BETWEEN 0 AND 100",
+            name="ck_session_criticality_score",
+        ),
+    )
 
     id = Column(Integer, primary_key=True, index=True)
     company = Column(String, index=True)
@@ -31,29 +43,30 @@ class OnboardingSession(Base):
     system_type = Column(String)
     collected_data_original = Column(JSON)
     collected_data_english = Column(JSON)
+
+    # Punteggi dell'intervista; None indica che non sono ancora disponibili.
+    completeness_score = Column(Numeric(5, 2), nullable=True)
+    criticality_score = Column(Numeric(5, 2), nullable=True)
+
     created_at = Column(DateTime, default=datetime.utcnow)
-
-class OnboardingChatCheckpoint(Base):
-    __tablename__ = "onboarding_chat_checkpoint"
-
-    thread_id = Column(String(255), primary_key=True)
-    owner = Column(String(255), nullable=False)
-    # Contiene il JSON serializzato con json.dumps (come prima: colonna TEXT)
-    state_json = Column(Text, nullable=False)
-    progress = Column(
-        Integer,
-        nullable=False,
-        default=0,
-        server_default=text("0"),
-    )
 
 
 class Question(Base):
     __tablename__ = "question"
+    __table_args__ = (
+        CheckConstraint(
+            "criticality_score BETWEEN 0 AND 100",
+            name="ck_question_criticality_score",
+        ),
+    )
 
     id = Column(Integer, primary_key=True, index=True)
     question = Column(String, index=True)
     system_type = Column(String)
+
+    # Importanza della domanda per l'integrazione.
+    # None indica che il peso non è ancora stato assegnato.
+    criticality_score = Column(Integer, nullable=True)
 
 
 class User(Base):
