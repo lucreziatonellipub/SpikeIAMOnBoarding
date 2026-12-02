@@ -35,6 +35,10 @@ class OnboardingSession(Base):
             "criticality_score BETWEEN 0 AND 100",
             name="ck_session_criticality_score",
         ),
+        CheckConstraint(
+            "suggested_criticality BETWEEN 0 AND 100",
+            name="ck_session_suggested_criticality",
+        ),
     )
 
     id = Column(Integer, primary_key=True, index=True)
@@ -46,9 +50,33 @@ class OnboardingSession(Base):
 
     # Punteggi dell'intervista; None indica che non sono ancora disponibili.
     completeness_score = Column(Numeric(5, 2), nullable=True)
+    # criticality_score è il valore confermato dagli admin; suggested_criticality
+    # è la proposta calcolata dalla revisione automatica delle risposte.
     criticality_score = Column(Numeric(5, 2), nullable=True)
+    suggested_criticality = Column(Numeric(5, 2), nullable=True)
+    # {"reviewed_at": ISO, "items": [{question, answer, status, reason, follow_up}]}
+    answer_review = Column(JSON, nullable=True)
+
+    # Chi ha svolto l'intervista (identificativo di login Chainlit) e la chat d'origine.
+    owner = Column(String(255), nullable=True)
+    thread_id = Column(String(255), nullable=True, index=True)
 
     created_at = Column(DateTime, default=datetime.utcnow)
+
+
+class OnboardingChatCheckpoint(Base):
+    __tablename__ = "onboarding_chat_checkpoint"
+
+    thread_id = Column(String(255), primary_key=True)
+    owner = Column(String(255), nullable=False)
+    # Contiene il JSON serializzato con json.dumps (come prima: colonna TEXT)
+    state_json = Column(Text, nullable=False)
+    progress = Column(
+        Integer,
+        nullable=False,
+        default=0,
+        server_default=text("0"),
+    )
 
 
 class Question(Base):

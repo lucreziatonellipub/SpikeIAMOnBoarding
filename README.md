@@ -164,6 +164,41 @@ chainlit run app.py -w
 ```bash
 python run_dashboard.py
 ```
+
+### Aggiornare dopo un `git pull`
+
+Basta riavviare chat e dashboard con Docker (PostgreSQL) acceso: all'avvio
+`schema.py` aggiunge da solo tabelle e colonne mancanti e copia da `seed.py` la
+criticità delle domande che non ce l'hanno ancora. Non sovrascrive i valori già
+impostati dagli admin e non cancella nulla. Non serve rieseguire `create_tables.py`
+o `seed.py`. Se il DB è spento la dashboard mostra
+"Database not reachable": avvia Docker Desktop e poi `docker compose up -d db`.
+
+### Interviste di esempio
+
+`examples/interviews.json` contiene interviste di prova, con dati inventati, già revisionate.
+Per aggiungerle al proprio DB (opzionale, aggiunge solo quelle mancanti, non modifica né
+cancella nulla):
+
+```powershell
+.\venv\Scripts\python.exe .\example_interviews.py import
+```
+
+Con `--dry-run` mostra cosa verrebbe aggiunto senza scrivere. `export` rigenera il file dal
+DB locale, senza `owner` e `thread_id`.
+
+### Criticità delle interviste
+
+A fine intervista la chat fa rivedere le risposte all'LLM (`answer_review.py`):
+ogni risposta è *clear*, *partial*, *vague* o *missing*, con il motivo e la domanda
+da rifare al target system owner. Per ogni risposta si calcola criticità della
+domanda × quanto la risposta resta aperta (clear 0, partial 0,5, vague/missing 1).
+La **criticità suggerita** è il valore peggiore più un quarto di tutti gli altri
+punti aperti, fino a 100: basta una risposta critica poco chiara, ma anche molti
+punti minori aperti rendono necessario ricontattare il cliente. In dashboard l'admin vede i punti "To clarify" e può confermare
+o sostituire il valore; se lo lascia vuoto vale il suggerimento. Le interviste
+salvate prima di questa modifica non hanno revisione: si avvia dal dettaglio con
+"Review answers" (all'avvio non vengono fatte chiamate LLM).
 ---
 
 

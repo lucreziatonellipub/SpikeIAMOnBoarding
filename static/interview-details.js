@@ -72,10 +72,11 @@ async function openInterviewDetails(id, checkpoint = false, refresh = false) {
                     <div class="detail-progress-caption">Questionnaire completion</div>
                     <progress max="100" value="${progress}" aria-label="Questionnaire completion"></progress>
                     <div class="detail-progress-caption">${answered} answered · ${questions.length - answered} remaining</div>
+                    ${checkpoint ? '' : interviewScoresHtml(data)}
                     <dl class="detail-metadata">
                         ${meta('Status', data.status_label || 'Completed')}
                         ${meta('Company', data.company)}${meta('Target system', data.target_system)}
-                        ${meta('System type', data.system_type)}${meta('User', data.owner)}
+                        ${meta('System type', data.system_type)}${meta('User', data.owner || (checkpoint ? '' : 'Not recorded'))}
                         ${meta('Created', data.created_at ? new Date(data.created_at).toLocaleString() : '')}
                         ${meta('Documents', (data.document_names || []).join(', '))}
                         ${meta('Additional context', (data.other_infos || []).join('\n'))}
@@ -86,8 +87,9 @@ async function openInterviewDetails(id, checkpoint = false, refresh = false) {
                         <h3 id="conversationSummaryTitle">Conversation summary</h3>
                         <p>${escapeHtml(getInterviewSummary(data, checkpoint))}</p>
                     </section>
+                    ${checkpoint ? '' : clarifyHtml(data)}
                     <div class="detail-toolbar">
-                        <div class="detail-toolbar-top"><h3>Questionnaire & answers</h3><button class="btn detail-refresh" onclick="refreshInterviewDetails()">↻ Refresh</button></div>
+                        <div class="detail-toolbar-top"><h3>Questionnaire & answers</h3><button class="btn detail-refresh" onclick="refreshInterviewDetails()">Refresh</button></div>
                         <input id="detailSearch" type="search" class="detail-search" placeholder="Search questions and answers…" aria-label="Search questions and answers">
                         <div class="detail-tabs">
                             <button class="detail-tab" data-filter="all" onclick="filterInterviewDetails('all')">All</button>
@@ -115,6 +117,87 @@ async function openInterviewDetails(id, checkpoint = false, refresh = false) {
     }
 }
 
+const REVIEW_LABELS = {clear: 'Clear', partial: 'Partly clear', vague: 'Unclear', missing: 'Missing'};
+
+function openReviewItems(data) {
+    return (data.answer_review?.items || []).filter(item => item.status && item.status !== 'clear');
+}
+
+function interviewScoresHtml(data) {
+    const completeness = data.completeness_score == null ? 'Not calculated' : formatScore(data.completeness_score) + '%';
+    const suggested = data.suggested_criticality;
+    const reviewed = !!data.answer_review;
+    const suggestedText = suggested == null
+        ? (reviewed ? 'No answers to review' : 'Answers not reviewed yet')
+        : formatScore(suggested) + (data.open_points ? ' · ' + data.open_points + ' to clarify' : ' · nothing to clarify');
+    return `<form class="detail-scores" onsubmit="saveInterviewCriticality(event, ${Number(data.id)})">
+        <div><dt>Weighted completeness</dt><dd>${escapeHtml(completeness)}</dd></div>
+        <div><dt>Suggested criticality</dt><dd>${escapeHtml(suggestedText)}</dd></div>
+        <button type="button" class="btn btn-sm detail-review" id="detailReview" onclick="runAnswerReview(${Number(data.id)})">${reviewed ? 'Review answers again' : 'Review answers'}</button>
+        <label for="detailCriticality">Confirmed criticality (0–100)</label>
+        <div class="detail-score-row">
+            <input id="detailCriticality" type="number" min="0" max="100" step="0.01" placeholder="${suggested == null ? 'Not set' : 'Use suggested (' + formatScore(suggested) + ')'}" value="${data.criticality_score ?? ''}">
+            <button type="submit" class="btn btn-sm btn-primary">Save</button>
+        </div>
+        <p class="detail-score-hint">${suggested == null ? 'Set it yourself, or review the answers for a suggestion.' : 'Leave empty to use the suggestion.'}</p>
+    </form>`;
+}
+
+function clarifyHtml(data) {
+    if (!data.answer_review) return '';
+    const items = openReviewItems(data);
+    const when = data.answer_review.reviewed_at ? new Date(data.answer_review.reviewed_at).toLocaleString() : '';
+    const body = items.length
+        ? `<ol class="clarify-list">${items.map(item => `<li>
+                <span class="clarify-status" data-status="${escapeHtml(item.status)}">${escapeHtml(REVIEW_LABELS[item.status] || item.status)}</span>
+                <h4>${escapeHtml(item.question)}</h4>
+                ${item.reason ? `<p>${escapeHtml(item.reason)}</p>` : ''}
+                ${item.follow_up ? `<p class="clarify-ask"><span>Ask</span>${escapeHtml(item.follow_up)}</p>` : ''}
+            </li>`).join('')}</ol>`
+        : '<p class="clarify-none">Every answer is clear enough to design the connector. No follow-up needed.</p>';
+    return `<section class="detail-clarify" aria-labelledby="clarifyTitle">
+        <div class="clarify-head"><h3 id="clarifyTitle">To clarify with the system owner</h3><span class="detail-count">${items.length ? items.length + ' open' : ''}${when ? (items.length ? ' · ' : '') + 'reviewed ' + escapeHtml(when) : ''}</span></div>
+        ${body}
+    </section>`;
+}
+
+async function runAnswerReview(id) {
+    const button = document.getElementById('detailReview');
+    button.disabled = true;
+    button.textContent = 'Reviewing…';
+    try {
+        const response = await fetch('/api/sessions/' + id + '/review', {method: 'POST'});
+        const body = await response.json().catch(() => ({}));
+        if (!response.ok) throw new Error(body.error || 'Review failed');
+        showToast(body.open_points ? body.open_points + (body.open_points === 1 ? ' answer' : ' answers') + ' to clarify' : 'All answers are clear', 'success');
+        if (typeof loadSessions === 'function') loadSessions();
+        await refreshInterviewDetails();
+    } catch (error) {
+        showToast(error.message, 'error');
+        button.disabled = false;
+        button.textContent = interviewDetail?.answer_review ? 'Review answers again' : 'Review answers';
+    }
+}
+
+async function saveInterviewCriticality(event, id) {
+    event.preventDefault();
+    const input = document.getElementById('detailCriticality');
+    try {
+        const response = await fetch('/api/sessions/' + id, {
+            method: 'PATCH',
+            headers: {'Content-Type': 'application/json'},
+            body: JSON.stringify({criticality_score: input.value}),
+        });
+        const body = await response.json().catch(() => ({}));
+        if (!response.ok) throw new Error(body.error || 'Save failed');
+        Object.assign(interviewDetail, body);
+        showToast(body.criticality_source === 'manual' ? 'Criticality confirmed' : 'Using the suggested criticality', 'success');
+        if (typeof loadSessions === 'function') loadSessions();
+    } catch (error) {
+        showToast('Failed to save criticality: ' + error.message, 'error');
+    }
+}
+
 function renderInterviewAnswers() {
     const data = interviewDetail;
     const original = data.collected_data_original || {};
@@ -123,6 +206,7 @@ function renderInterviewAnswers() {
     const questions = [...new Set([...(data.questions || []), ...Object.keys(original), ...Object.keys(data.collected_data_english || {})])];
     const query = document.getElementById('detailSearch').value.toLocaleLowerCase().trim();
     let visible = 0;
+    const reviewByQuestion = new Map((data.answer_review?.items || []).map(item => [String(item.question).trim(), item]));
     const html = questions.map((question, index) => {
         const complete = !!detailAnswerText(original[question] ?? data.collected_data_english?.[question]).trim();
         const status = complete ? 'answered' : partial[question] ? 'partial' : 'pending';
@@ -132,8 +216,11 @@ function renderInterviewAnswers() {
         if (query && !(question + ' ' + answer).toLocaleLowerCase().includes(query)) return '';
         visible++;
         const current = data.current_question === question;
+        const review = reviewByQuestion.get(question.trim());
+        const reviewTag = review && review.status !== 'clear' && review.status !== 'missing'
+            ? ` · <span class="clarify-status" data-status="${escapeHtml(review.status)}">${escapeHtml(REVIEW_LABELS[review.status] || review.status)}</span>` : '';
         return `<article class="detail-answer" data-state="${status}">
-            <div class="detail-answer-top"><span>Question ${index + 1}${current ? ' · Current question' : ''}</span><span class="detail-answer-state">${complete ? 'Answered' : status === 'partial' ? 'Partial answer' : 'Awaiting answer'}</span></div>
+            <div class="detail-answer-top"><span>Question ${index + 1}${current ? ' · Current question' : ''}</span><span class="detail-answer-state">${complete ? 'Answered' : status === 'partial' ? 'Partial answer' : 'Awaiting answer'}${reviewTag}</span></div>
             <h4>${escapeHtml(question)}</h4>
             <div class="detail-answer-text">${escapeHtml(answer || 'No answer has been saved yet.')}</div>
             ${partial[question]?.missing && !complete ? `<div class="detail-note">Still needed: ${escapeHtml(String(partial[question].missing))}</div>` : ''}

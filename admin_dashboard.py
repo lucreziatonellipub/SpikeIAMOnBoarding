@@ -10,12 +10,20 @@ from datetime import datetime
 from functools import wraps
 from flask import (Flask, request, redirect, url_for, session, jsonify,
                    render_template_string, flash, send_file)
+import time
 from sqlalchemy import or_
+from sqlalchemy.exc import OperationalError
 from docx import Document
 from docx.shared import Pt, Inches, RGBColor
 from docx.enum.text import WD_ALIGN_PARAGRAPH
 from dotenv import load_dotenv
-from database import get_db
+from database import get_db, engine
+from schema import try_ensure_schema
+from answer_review import ReviewError, review_answers, review_payload, review_source
+from scoring import calculate_suggested_criticality, effective_criticality, open_review_items
+import solution_design_docx as sd_docx
+from design_coverage import complete_design, coverage as design_coverage
+from concurrent.futures import ThreadPoolExecutor
 from models import OnboardingSession, OnboardingChatCheckpoint, Question, Base
 from interview_state import interview_started
 
@@ -72,6 +80,37 @@ def login_required(f):
 @app.before_request
 def log_request_start():
     logger.info("REQ  %s %s from %s", request.method, request.path, request.remote_addr)
+
+
+# The schema is brought up to date on the first request that reaches the DB,
+# so a `git pull` + restart is enough for colleagues. If the DB is down we
+# retry at most every SCHEMA_RETRY_SECONDS instead of on every request.
+app.config.setdefault('ENSURE_SCHEMA', True)
+SCHEMA_RETRY_SECONDS = 30
+_schema_state = {'ready': False, 'last_attempt': 0.0}
+
+
+@app.before_request
+def ensure_database_schema():
+    if _schema_state['ready'] or not app.config['ENSURE_SCHEMA'] or request.endpoint in (None, 'static'):
+        return
+    now = time.monotonic()
+    if now - _schema_state['last_attempt'] < SCHEMA_RETRY_SECONDS:
+        return
+    _schema_state['last_attempt'] = now
+    _schema_state['ready'] = try_ensure_schema(engine)
+
+
+DB_DOWN_MESSAGE = ('Database not reachable. Start PostgreSQL '
+                   '(Docker Desktop, then: docker compose up -d db) and reload the page.')
+
+
+@app.errorhandler(OperationalError)
+def database_unavailable(error):
+    logger.error("DB_UNAVAILABLE %s %s: %s", request.method, request.path, error.orig)
+    if request.path.startswith('/api/'):
+        return jsonify({'error': DB_DOWN_MESSAGE}), 503
+    return DB_DOWN_MESSAGE, 503, {'Content-Type': 'text/plain; charset=utf-8'}
 
 
 @app.after_request
@@ -183,14 +222,12 @@ Describe the standard One Identity Manager architecture:
 Use interview answers about environments, e.g. PROD, DEV, TEST, UAT, sandbox, or additional instances. If only partial information is provided, list known environments and mark missing details as [TO BE DEFINED].
 
 ## Test Environment Details
-For each component, fill only information available from the interview:
-- Workstation: Processor, Memory, Hard drive, OS, Additional Software
-- Job Server: Processor, Memory, Hard drive, OS, Additional Software
-- Application Server: Processor, Memory, Hard drive, OS, Additional Software
-- Database: Processor, Memory, Hard drive, OS, Additional Software
+One markdown table with columns: Component | Processor | Memory | Hard drive | OS | Additional software,
+and one row each for Workstation, Job Server, Application Server, Database.
+Fill only cells supported by the interview; every other cell is [TO BE DEFINED]. Do not repeat this as bullet lists.
 
 ## Production Environment Details
-Same structure as Test Environment. Fill only information available from the interview.
+Same single table as the Test Environment. Fill only cells supported by the interview.
 
 ## High Availability, Backup and Disaster Recovery
 Use interview evidence if present. Otherwise write [TO BE DEFINED].
@@ -302,26 +339,44 @@ BASE_TEMPLATE = '''
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
     <title>{{ page_title }} - Spike Admin</title>
+    <link rel="icon" type="image/svg+xml" href="{{ url_for('static', filename='spike-logo.svg') }}">
     <style>
         :root {
-            --bg-primary: #0f1117;
-            --bg-secondary: #1a1d27;
-            --bg-card: #1e2130;
-            --bg-hover: #252838;
-            --border-color: #2a2d3a;
-            --text-primary: #e4e4e7;
-            --text-secondary: #a1a1aa;
-            --text-muted: #71717a;
-            --accent-primary: #6366f1;
-            --accent-hover: #4f46e5;
-            --accent-success: #10b981;
-            --accent-warning: #f59e0b;
-            --accent-danger: #ef4444;
-            --sidebar-width: 260px;
+            color-scheme: dark;
+            /* Spike Reply: brand teal #004A57 darkened for surfaces, brand yellow #F1B901 as accent */
+            --brand-teal: #004a57;
+            --brand-yellow: #f1b901;
+            --bg-sidebar: #01242b;
+            --bg-primary: #032a32;
+            --bg-secondary: #01242b;
+            --bg-card: #06333c;
+            --bg-hover: #0b3f49;
+            --bg-raised: #0b3f49;
+            --border-color: rgba(214, 236, 240, 0.09);
+            --text-primary: #eaf2f3;
+            --text-secondary: #a9c0c4;
+            --text-muted: #8aa7ac;
+            --accent-primary: #f1b901;
+            --accent-hover: #ffc824;
+            --accent-ink: #01242b;
+            --accent-tint: rgba(241, 185, 1, 0.1);
+            --accent-success: #4cc38a;
+            --accent-warning: #f08a4b;
+            --accent-danger: #f2585d;
+            --cluster-ad: #6fb0ee;
+            --cluster-sap: #f08a4b;
+            --cluster-db: #d197c4;
+            --cluster-ldap: #8fcf7a;
+            --cluster-generic: #8aa7ac;
+            --font-mono: ui-monospace, "SF Mono", "Cascadia Mono", Consolas, monospace;
+            --ease: cubic-bezier(0.22, 1, 0.36, 1);
+            --sidebar-width: 240px;
         }
         * { margin: 0; padding: 0; box-sizing: border-box; }
         body {
-            font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
+            font-family: system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+            font-size: 14px;
+            line-height: 20px;
             background: var(--bg-primary);
             color: var(--text-primary);
             display: flex;
@@ -329,9 +384,9 @@ BASE_TEMPLATE = '''
         }
         .sidebar {
             width: var(--sidebar-width);
-            background: var(--bg-secondary);
+            background: var(--bg-sidebar);
             border-right: 1px solid var(--border-color);
-            padding: 24px 16px;
+            padding: 20px 12px;
             position: fixed;
             top: 0;
             left: 0;
@@ -339,54 +394,62 @@ BASE_TEMPLATE = '''
             overflow-y: auto;
             display: flex;
             flex-direction: column;
+            gap: 2px;
         }
         .sidebar-brand {
-            font-size: 1.25rem;
-            font-weight: 700;
-            color: var(--accent-primary);
-            padding: 0 12px 24px;
-            border-bottom: 1px solid var(--border-color);
-            margin-bottom: 24px;
+            font-size: 16px;
+            line-height: 20px;
+            font-weight: 600;
+            color: var(--text-primary);
+            padding: 4px 12px 20px;
+            display: flex;
+            align-items: center;
+            gap: 10px;
         }
+        .brand-mark { width: 26px; height: 26px; flex: none; display: block; }
+        .brand-name { display: flex; flex-direction: column; line-height: 1.15; }
+        .brand-name small { font-size: 11px; font-weight: 500; color: var(--accent-primary); letter-spacing: 0.02em; }
         .nav-item {
             display: flex;
             align-items: center;
-            gap: 12px;
-            padding: 10px 12px;
+            gap: 10px;
+            height: 36px;
+            padding: 0 12px;
             border-radius: 8px;
             color: var(--text-secondary);
             text-decoration: none;
-            font-size: 0.9rem;
-            margin-bottom: 4px;
-            transition: all 0.15s ease;
+            font-size: 14px;
+            transition: background-color 150ms var(--ease), color 150ms var(--ease);
         }
         .nav-item:hover { background: var(--bg-hover); color: var(--text-primary); }
-        .nav-item.active { background: var(--accent-primary); color: white; }
-        .nav-icon { display: inline-flex; align-items: center; }
+        .nav-item.active {
+            background: var(--bg-raised);
+            color: var(--text-primary);
+            box-shadow: inset 0 1px 0 rgba(255,255,255,0.06);
+        }
+        .nav-item.active .nav-icon { color: var(--accent-primary); }
+        .nav-icon { display: inline-flex; align-items: center; width: 18px; color: var(--text-muted); }
         .nav-icon svg { width: 18px; height: 18px; }
         .sidebar-footer {
             margin-top: auto;
-            padding-top: 24px;
+            padding-top: 12px;
             border-top: 1px solid var(--border-color);
         }
         .main-content {
             margin-left: var(--sidebar-width);
             flex: 1;
+            min-width: 0;
             padding: 32px;
-            max-width: calc(100vw - var(--sidebar-width));
+            max-width: 1600px;
         }
-        .page-header {
-            margin-bottom: 32px;
-        }
+        .page-header { margin-bottom: 24px; }
         .page-header h1 {
-            font-size: 1.75rem;
-            font-weight: 700;
+            font-size: 28px;
+            line-height: 32px;
+            font-weight: 500;
             color: var(--text-primary);
         }
-        .page-header p {
-            color: var(--text-muted);
-            margin-top: 4px;
-        }
+        .page-header p { color: var(--text-secondary); margin-top: 4px; }
         .card {
             background: var(--bg-card);
             border: 1px solid var(--border-color);
@@ -398,62 +461,82 @@ BASE_TEMPLATE = '''
             display: flex;
             justify-content: space-between;
             align-items: center;
-            margin-bottom: 20px;
+            gap: 16px;
+            margin-bottom: 16px;
         }
         .card-header h2, .card-header h3 {
-            font-size: 1.1rem;
-            font-weight: 600;
+            font-size: 16px;
+            line-height: 24px;
+            font-weight: 500;
         }
+        .card-meta { font-size: 12px; color: var(--text-muted); font-family: var(--font-mono); }
         .btn {
-            padding: 8px 16px;
+            height: 36px;
+            padding: 0 16px;
             border-radius: 8px;
-            border: none;
-            font-size: 0.85rem;
+            border: 1px solid var(--border-color);
+            font: inherit;
+            font-size: 13px;
             font-weight: 500;
             cursor: pointer;
-            transition: all 0.15s ease;
+            transition: background-color 150ms var(--ease), color 150ms var(--ease), transform 120ms var(--ease);
             text-decoration: none;
             display: inline-flex;
             align-items: center;
-            gap: 6px;
+            gap: 8px;
+            background: var(--bg-raised);
+            color: var(--text-primary);
         }
-        .btn-primary { background: var(--accent-primary); color: white; }
+        .btn:active { transform: scale(0.98); }
+        .btn:focus-visible, .form-control:focus-visible, a:focus-visible, button:focus-visible {
+            outline: 2px solid var(--accent-primary);
+            outline-offset: 2px;
+        }
+        .btn-primary {
+            background: var(--accent-primary);
+            color: var(--accent-ink);
+            border-color: transparent;
+            box-shadow: inset 0 1px 0 rgba(255,255,255,0.12);
+        }
         .btn-primary:hover { background: var(--accent-hover); }
-        .btn-danger { background: var(--accent-danger); color: white; }
-        .btn-danger:hover { background: #dc2626; }
-        .btn-sm { padding: 6px 12px; font-size: 0.8rem; }
+        .btn-danger { background: transparent; color: var(--accent-danger); border-color: rgba(242,88,93,0.35); }
+        .btn-danger:hover { background: rgba(242,88,93,0.1); }
+        .btn-sm { height: 28px; padding: 0 10px; font-size: 12px; border-radius: 6px; }
         .table-container { overflow-x: auto; }
-        table {
-            width: 100%;
-            border-collapse: collapse;
-        }
+        table { width: 100%; border-collapse: collapse; }
         th, td {
-            padding: 12px 16px;
+            padding: 10px 12px;
             text-align: left;
             border-bottom: 1px solid var(--border-color);
         }
-        th {
-            font-size: 0.8rem;
-            font-weight: 600;
-            text-transform: uppercase;
-            letter-spacing: 0.05em;
-            color: var(--text-muted);
-        }
-        td { font-size: 0.9rem; color: var(--text-secondary); }
+        th { font-size: 12px; font-weight: 400; color: var(--text-muted); }
+        td { font-size: 14px; color: var(--text-secondary); font-variant-numeric: tabular-nums; }
+        tbody tr { transition: background-color 150ms var(--ease); }
+        tbody tr:hover { background: rgba(214,236,240,0.03); }
+        tbody tr:last-child td { border-bottom: 0; }
         .badge {
-            padding: 4px 10px;
-            border-radius: 12px;
-            font-size: 0.75rem;
-            font-weight: 500;
+            --dot: var(--cluster-generic);
+            display: inline-flex;
+            align-items: center;
+            gap: 6px;
+            height: 22px;
+            padding: 0 8px;
+            border-radius: 6px;
+            border: 1px solid var(--border-color);
+            background: var(--bg-raised);
+            color: var(--text-secondary);
+            font-family: var(--font-mono);
+            font-size: 12px;
+            white-space: nowrap;
         }
-        .badge-generic { background: #1e3a5f; color: #60a5fa; }
-        .badge-ad-azure { background: #1e3a2a; color: #34d399; }
-        .badge-target-db { background: #3b2a1e; color: #fbbf24; }
-        .badge-sap { background: #2a1e3b; color: #a78bfa; }
-        .badge-ldap {background: rgba(43, 25, 102, 0.15); color: #1ab6ef;}
-        .badge-active { background: #064e3b; color: #6ee7b7; }
-        .badge-completed { background: #1e3a5f; color: #60a5fa; }
-        .badge-abandoned { background: #3b1e1e; color: #fca5a5; }
+        .badge::before { content: ""; width: 6px; height: 6px; border-radius: 50%; background: var(--dot); }
+        .badge-ad-azure { --dot: var(--cluster-ad); }
+        .badge-target-db { --dot: var(--cluster-db); }
+        .badge-sap { --dot: var(--cluster-sap); }
+        .badge-ldap { --dot: var(--cluster-ldap); }
+        .badge-active { --dot: var(--accent-success); }
+        .badge-completed { --dot: var(--text-secondary); }
+        .badge-abandoned { --dot: var(--accent-danger); }
         .stats-grid {
             display: grid;
             grid-template-columns: repeat(auto-fit, minmax(200px, 1fr));
@@ -467,43 +550,38 @@ BASE_TEMPLATE = '''
             padding: 20px;
         }
         .stat-value {
-            font-size: 2rem;
-            font-weight: 700;
+            font-size: 28px;
+            line-height: 32px;
+            font-weight: 500;
             color: var(--text-primary);
+            font-variant-numeric: tabular-nums;
         }
-        .stat-label {
-            font-size: 0.85rem;
-            color: var(--text-muted);
-            margin-top: 4px;
-        }
+        .stat-label { font-size: 13px; color: var(--text-secondary); margin-bottom: 8px; }
+        .stat-note { font-size: 12px; color: var(--text-muted); margin-top: 4px; }
         .form-group { margin-bottom: 16px; }
         .form-group label {
             display: block;
-            font-size: 0.85rem;
-            font-weight: 500;
+            font-size: 13px;
             color: var(--text-secondary);
-            margin-bottom: 6px;
+            margin-bottom: 8px;
         }
         .form-control {
             width: 100%;
-            padding: 10px 14px;
+            padding: 8px 12px;
             border-radius: 8px;
             border: 1px solid var(--border-color);
             background: var(--bg-primary);
             color: var(--text-primary);
-            font-size: 0.9rem;
+            font: inherit;
         }
-        .form-control:focus {
-            outline: none;
-            border-color: var(--accent-primary);
-        }
+        .form-control:focus { outline: none; border-color: rgba(241,185,1,0.6); }
         select.form-control { appearance: none; }
         textarea.form-control { min-height: 80px; resize: vertical; }
         .modal-overlay {
             display: none;
             position: fixed;
-            top: 0; left: 0; right: 0; bottom: 0;
-            background: rgba(0,0,0,0.7);
+            inset: 0;
+            background: rgba(1,20,24,0.7);
             z-index: 1000;
             align-items: center;
             justify-content: center;
@@ -519,39 +597,61 @@ BASE_TEMPLATE = '''
             max-height: 80vh;
             overflow-y: auto;
         }
-        .modal h2 { margin-bottom: 20px; }
-        .toast-container {
-            position: fixed;
-            top: 24px;
-            right: 24px;
-            z-index: 2000;
-        }
+        .modal h2 { margin-bottom: 20px; font-size: 20px; font-weight: 500; }
+        .toast-container { position: fixed; top: 24px; right: 24px; z-index: 2000; }
         .toast {
-            background: var(--bg-card);
+            background: var(--bg-raised);
             border: 1px solid var(--border-color);
             border-radius: 8px;
-            padding: 12px 20px;
+            padding: 12px 16px;
             margin-bottom: 8px;
-            font-size: 0.85rem;
-            animation: slideIn 0.3s ease;
+            font-size: 13px;
+            animation: toastIn 220ms var(--ease);
         }
-        .toast.success { border-left: 4px solid var(--accent-success); }
-        .toast.error { border-left: 4px solid var(--accent-danger); }
-        @keyframes slideIn {
-            from { transform: translateX(100%); opacity: 0; }
-            to { transform: translateX(0); opacity: 1; }
+        .toast.success { border-left: 2px solid var(--accent-success); }
+        .toast.error { border-left: 2px solid var(--accent-danger); }
+        @keyframes toastIn {
+            from { transform: translateY(-6px); opacity: 0; }
+            to { transform: translateY(0); opacity: 1; }
         }
-        .empty-state {
-            text-align: center;
-            padding: 48px 24px;
-            color: var(--text-muted);
+        @keyframes spin { from { transform: rotate(0deg); } to { transform: rotate(360deg); } }
+        .pager { display: flex; align-items: center; justify-content: space-between; gap: 20px; padding-top: 16px; margin-top: 8px; border-top: 1px solid var(--border-color); color: var(--text-muted); font-size: 13px; }
+        .pager-summary strong { color: var(--text-primary); font-weight: 500; font-variant-numeric: tabular-nums; }
+        .pager-controls, .pager-pages, .pager-size { display: flex; align-items: center; gap: 4px; }
+        .pager-controls { gap: 24px; }
+        .pager-size { gap: 8px; white-space: nowrap; }
+        .pager-size select { color: var(--text-primary); background: var(--bg-primary); border: 1px solid var(--border-color); border-radius: 8px; padding: 4px 8px; font: inherit; cursor: pointer; }
+        .pager-button { min-width: 32px; height: 32px; padding: 0 8px; border: 1px solid transparent; border-radius: 8px; background: transparent; color: var(--text-secondary); font: inherit; font-variant-numeric: tabular-nums; cursor: pointer; transition: background-color 150ms var(--ease), color 150ms var(--ease); }
+        .pager-button:hover:not(:disabled) { background: var(--bg-hover); color: var(--text-primary); }
+        .pager-button[aria-current="page"] { background: var(--bg-raised); color: var(--text-primary); border-color: var(--border-color); }
+        .pager-button:disabled { opacity: 0.3; cursor: default; }
+        .pager-gap { padding: 0 4px; }
+        @media (max-width: 800px) { .pager, .pager-controls { flex-wrap: wrap; gap: 12px; } }
+        .src-tag { font-family: var(--font-mono); font-size: 11px; color: var(--text-muted); margin-left: 6px; }
+        .empty-state { text-align: center; padding: 48px 24px; color: var(--text-muted); }
+        .empty-state h3 { font-size: 14px; font-weight: 500; color: var(--text-secondary); margin-bottom: 4px; }
+        @media (max-width: 800px) {
+            body { display: block; }
+            .sidebar {
+                position: static;
+                width: auto;
+                height: auto;
+                flex-direction: row;
+                flex-wrap: wrap;
+                align-items: center;
+                padding: 12px 16px;
+                border-right: 0;
+                border-bottom: 1px solid var(--border-color);
+            }
+            .sidebar-brand { padding: 0; width: 100%; margin-bottom: 8px; }
+            .sidebar-footer { margin-top: 0; padding-top: 0; border-top: 0; margin-left: auto; }
+            .main-content { margin-left: 0; padding: 24px 16px; }
         }
-        .empty-icon { font-size: 3rem; margin-bottom: 16px; }
     </style>
 </head>
 <body>
     <nav class="sidebar">
-        <div class="sidebar-brand">Spike Admin</div>
+        <div class="sidebar-brand"><img class="brand-mark" src="{{ url_for('static', filename='spike-logo.svg') }}" alt=""><span class="brand-name">Spike Admin<small>Reply</small></span></div>
         <a href="{{ url_for('dashboard') }}" class="nav-item {{ 'active' if active_page == 'dashboard' else '' }}">
             <span class="nav-icon"><svg xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 24 24" stroke-width="1.5" stroke="currentColor"><path stroke-linecap="round" stroke-linejoin="round" d="M3 13.125C3 12.504 3.504 12 4.125 12h2.25c.621 0 1.125.504 1.125 1.125v6.75C7.5 20.496 6.996 21 6.375 21h-2.25A1.125 1.125 0 013 19.875v-6.75zM9.75 8.625c0-.621.504-1.125 1.125-1.125h2.25c.621 0 1.125.504 1.125 1.125v11.25c0 .621-.504 1.125-1.125 1.125h-2.25a1.125 1.125 0 01-1.125-1.125V8.625zM16.5 4.125c0-.621.504-1.125 1.125-1.125h2.25C20.496 3 21 3.504 21 4.125v15.75c0 .621-.504 1.125-1.125 1.125h-2.25a1.125 1.125 0 01-1.125-1.125V4.125z"/></svg></span>
             <span>Overview</span>
@@ -591,6 +691,38 @@ BASE_TEMPLATE = '''
             container.appendChild(toast);
             setTimeout(() => toast.remove(), 4000);
         }
+        // Shared pager: o = {page, pages, total, size, noun, onPage(page), onSize(size)}
+        function renderPager(el, o) {
+            const start = o.total ? (o.page - 1) * o.size + 1 : 0;
+            const end = Math.min(o.page * o.size, o.total);
+            const visible = [...new Set([1, o.pages, o.page - 1, o.page, o.page + 1])]
+                .filter(p => p >= 1 && p <= o.pages).sort((a, b) => a - b);
+            let numbers = '';
+            visible.forEach((p, i) => {
+                if (i && p - visible[i - 1] > 1) numbers += '<span class="pager-gap">…</span>';
+                numbers += '<button type="button" class="pager-button" data-page="' + p + '" aria-label="Page ' + p + '"' + (p === o.page ? ' aria-current="page"' : '') + '>' + p + '</button>';
+            });
+            el.className = 'pager';
+            el.innerHTML = '<div class="pager-summary"><strong>' + start + '–' + end + '</strong> of ' + o.total + ' ' + o.noun + '</div>' +
+                '<div class="pager-controls"><label class="pager-size">Rows per page <select aria-label="Rows per page">' +
+                [10, 25, 50, 100].map(n => '<option value="' + n + '"' + (n === o.size ? ' selected' : '') + '>' + n + '</option>').join('') +
+                '</select></label><nav class="pager-pages" aria-label="Pages">' +
+                '<button type="button" class="pager-button" data-page="' + (o.page - 1) + '" aria-label="Previous page"' + (o.page <= 1 ? ' disabled' : '') + '>&#8249;</button>' +
+                numbers +
+                '<button type="button" class="pager-button" data-page="' + (o.page + 1) + '" aria-label="Next page"' + (o.page >= o.pages ? ' disabled' : '') + '>&#8250;</button></nav></div>';
+            el.querySelectorAll('[data-page]').forEach(b => b.addEventListener('click', () => o.onPage(Number(b.dataset.page))));
+            el.querySelector('select').addEventListener('change', e => o.onSize(Number(e.target.value)));
+        }
+        // Marks a criticality that is only the automatic suggestion, not yet confirmed by an admin.
+        function suggestedTag(item) {
+            return item.criticality_source === 'suggested'
+                ? '<span class="src-tag" title="Suggested from the answer review, not confirmed yet">suggested</span>' : '';
+        }
+        function formatScore(value) {
+            if (value === null || value === undefined) return '—';
+            const n = Number(value);
+            return (Number.isInteger(n) ? n : n.toFixed(1)) + '';
+        }
         function escapeHtml(text) {
             if (!text) return '';
             const div = document.createElement('div');
@@ -610,20 +742,22 @@ LOGIN_TEMPLATE = '''
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
     <title>Login - Spike Admin</title>
+    <link rel="icon" type="image/svg+xml" href="{{ url_for('static', filename='spike-logo.svg') }}">
     <style>
         :root {
-            --bg-primary: #0f1117;
-            --bg-card: #1e2130;
-            --border-color: #2a2d3a;
-            --text-primary: #e4e4e7;
-            --text-muted: #71717a;
-            --accent-primary: #6366f1;
-            --accent-hover: #4f46e5;
-            --accent-danger: #ef4444;
+            --bg-primary: #032a32;
+            --bg-card: #06333c;
+            --border-color: rgba(214, 236, 240, 0.09);
+            --text-primary: #eaf2f3;
+            --text-muted: #a9c0c4;
+            --accent-primary: #f1b901;
+            --accent-hover: #ffc824;
+            --accent-ink: #01242b;
+            --accent-danger: #f2585d;
         }
         * { margin: 0; padding: 0; box-sizing: border-box; }
         body {
-            font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
+            font-family: system-ui, -apple-system, 'Segoe UI', Roboto, sans-serif;
             background: var(--bg-primary);
             color: var(--text-primary);
             display: flex;
@@ -640,10 +774,14 @@ LOGIN_TEMPLATE = '''
             max-width: 400px;
         }
         .login-brand {
+            display: flex;
+            flex-direction: column;
+            align-items: center;
+            gap: 14px;
             text-align: center;
-            font-size: 1.5rem;
-            font-weight: 700;
-            color: var(--accent-primary);
+            font-size: 1.25rem;
+            font-weight: 600;
+            color: var(--text-primary);
             margin-bottom: 32px;
         }
         .form-group { margin-bottom: 20px; }
@@ -669,15 +807,15 @@ LOGIN_TEMPLATE = '''
             border-radius: 8px;
             border: none;
             background: var(--accent-primary);
-            color: white;
-            font-size: 1rem;
-            font-weight: 600;
+            color: var(--accent-ink);
+            font-size: 0.95rem;
+            font-weight: 500;
             cursor: pointer;
-            transition: background 0.15s ease;
+            transition: background-color 150ms cubic-bezier(0.22, 1, 0.36, 1);
         }
         .btn-login:hover { background: var(--accent-hover); }
         .error-msg {
-            background: rgba(239,68,68,0.1);
+            background: rgba(242,88,93,0.1);
             border: 1px solid var(--accent-danger);
             border-radius: 8px;
             padding: 10px 14px;
@@ -689,7 +827,7 @@ LOGIN_TEMPLATE = '''
 </head>
 <body>
     <div class="login-card">
-        <div class="login-brand">Spike Admin</div>
+        <div class="login-brand"><img src="{{ url_for('static', filename='spike-logo.svg') }}" alt="" width="56" height="56">Spike Admin</div>
         {% if error %}
         <div class="error-msg">{{ error }}</div>
         {% endif %}
@@ -708,74 +846,217 @@ LOGIN_TEMPLATE = '''
 DASHBOARD_TEMPLATE = '''
 {% extends base %}
 {% block content %}
-<div class="stats-grid" id="statsGrid">
+<style>
+.overview-stats { grid-template-columns: repeat(4, minmax(0, 1fr)); }
+.cluster-bar { display: flex; height: 12px; border-radius: 4px; overflow: hidden; background: var(--bg-raised); gap: 2px; margin-bottom: 12px; }
+.cluster-bar span { display: block; height: 100%; }
+.cluster-legend { display: flex; flex-wrap: wrap; gap: 16px; font-size: 12px; color: var(--text-secondary); margin-bottom: 20px; }
+.cluster-legend span { display: inline-flex; align-items: center; gap: 6px; }
+.cluster-legend i, .cluster-tag i { width: 6px; height: 6px; border-radius: 50%; display: inline-block; }
+.cluster-tag { display: inline-flex; align-items: center; gap: 6px; min-width: 64px; height: 22px; padding: 0 8px; border-radius: 6px; border: 1px solid var(--border-color); background: var(--bg-raised); font-family: var(--font-mono); font-size: 12px; color: var(--text-secondary); }
+.cluster-table th, .queue th, .cluster-table td { white-space: nowrap; }
+.cluster-table tbody tr { cursor: pointer; }
+.cluster-table tbody tr[aria-pressed="true"] { background: var(--accent-tint); box-shadow: inset 2px 0 0 var(--accent-primary); }
+.cluster-table tbody tr.is-empty { color: var(--text-muted); }
+.cluster-table td.num, .cluster-table th.num, .queue th.num, .queue td.num { text-align: right; }
+.num-strong { color: var(--text-primary); }
+.num-critical { color: var(--accent-danger); }
+.overview-grid { display: grid; grid-template-columns: minmax(0, 2fr) minmax(0, 1fr); gap: 24px; align-items: start; }
+.overview-grid > .card { margin-bottom: 0; }
+.queue-rank { font-family: var(--font-mono); font-size: 12px; color: var(--text-muted); width: 32px; }
+.queue-system { color: var(--text-primary); font-weight: 500; }
+.queue-company { font-size: 12px; color: var(--text-muted); }
+.crit { display: flex; align-items: center; gap: 8px; justify-content: flex-end; }
+.crit-track { display: block; width: 96px; height: 4px; border-radius: 2px; background: var(--bg-raised); overflow: hidden; }
+.crit-fill { display: block; height: 100%; background: var(--text-secondary); }
+.crit-fill.is-critical { background: var(--accent-danger); }
+.crit-value { width: 36px; text-align: right; font-variant-numeric: tabular-nums; }
+.unset { color: var(--text-muted); font-size: 12px; }
+.filter-note { display: flex; align-items: center; gap: 8px; }
+.filter-note .btn { font-family: inherit; font-family: system-ui, -apple-system, 'Segoe UI', Roboto, sans-serif; }
+.recent-row td:first-child { color: var(--text-primary); }
+@media (max-width: 1100px) { .overview-grid { grid-template-columns: 1fr; } .overview-stats { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
+@media (max-width: 800px) { .cluster-table .hide-sm, .queue .hide-sm { display: none; } }
+</style>
+
+<div class="stats-grid overview-stats">
     <div class="stat-card">
-        <div class="stat-value" id="totalSessions">-</div>
-        <div class="stat-label">Total Interviews</div>
+        <div class="stat-label">Target systems</div>
+        <div class="stat-value" id="statSystems">–</div>
+        <div class="stat-note">From completed interviews</div>
     </div>
     <div class="stat-card">
-        <div class="stat-value" id="activeSessions">-</div>
-        <div class="stat-label">Active</div>
+        <div class="stat-label">Critical</div>
+        <div class="stat-value" id="statCritical">–</div>
+        <div class="stat-note" id="statCriticalNote">Criticality at or above threshold</div>
     </div>
     <div class="stat-card">
-        <div class="stat-value" id="totalQuestions">-</div>
-        <div class="stat-label">Questions</div>
+        <div class="stat-label">Awaiting criticality</div>
+        <div class="stat-value" id="statUnscored">–</div>
+        <div class="stat-note">Not reviewed yet and not set</div>
+    </div>
+    <div class="stat-card">
+        <div class="stat-label">Interviews in progress</div>
+        <div class="stat-value" id="statInProgress">–</div>
+        <div class="stat-note">Target systems still being described</div>
     </div>
 </div>
 
 <div class="card">
     <div class="card-header">
-        <h2>Recent Interviews</h2>
+        <h2>Target systems by connector</h2>
+        <span class="card-meta" id="clusterMeta"></span>
     </div>
-    <div class="table-container" id="recentInterviews">
-        <div class="empty-state">
-            <div class="empty-icon">⏳</div>
-            <h3>Loading...</h3>
+    <div id="clusterBar" class="cluster-bar" role="img" aria-label="Share of target systems by connector"></div>
+    <div id="clusterLegend" class="cluster-legend"></div>
+    <div class="table-container" id="clusterTable"><div class="empty-state">Loading</div></div>
+</div>
+
+<div class="overview-grid">
+    <div class="card">
+        <div class="card-header">
+            <h2>Priority queue</h2>
+            <span class="card-meta filter-note" id="queueMeta"></span>
         </div>
+        <div class="table-container" id="priorityQueue"><div class="empty-state">Loading</div></div>
+    </div>
+    <div class="card">
+        <div class="card-header">
+            <h2>Recent interviews</h2>
+            <a class="btn btn-sm" href="{{ url_for('interviews_page') }}">All interviews</a>
+        </div>
+        <div class="table-container" id="recentInterviews"><div class="empty-state">Loading</div></div>
     </div>
 </div>
 {% endblock %}
 
 {% block scripts %}
 <script>
+const CLUSTER_COLORS = {ad: 'var(--cluster-ad)', sap: 'var(--cluster-sap)', db: 'var(--cluster-db)', ldap: 'var(--cluster-ldap)', generic: 'var(--cluster-generic)'};
+const QUEUE_LIMIT = 12;
+let overview = null;
+let clusterFilter = null;
+
 document.addEventListener('DOMContentLoaded', loadDashboard);
 
 async function loadDashboard() {
     try {
-        const [sessionsRes, questionsRes] = await Promise.all([
-            fetch('/api/sessions'),
-            fetch('/api/questions')
-        ]);
-        const sessions = await sessionsRes.json();
-        const questions = await questionsRes.json();
-
-        document.getElementById('totalSessions').textContent = sessions.length;
-        document.getElementById('activeSessions').textContent = sessions.length;
-        document.getElementById('totalQuestions').textContent = questions.length;
-
-        const container = document.getElementById('recentInterviews');
-        if (sessions.length === 0) {
-            container.innerHTML = '<div class="empty-state"><div class="empty-icon">🎤</div><h3>No interviews yet</h3></div>';
-            return;
+        const response = await fetch('/api/target-systems/overview');
+        if (response.redirected) throw new Error('Please log in again');
+        if (!response.ok) {
+            const body = await response.json().catch(() => ({}));
+            throw new Error(body.error || 'Overview unavailable');
         }
-
-        const recent = sessions.slice(0, 10);
-        let html = '<table><thead><tr><th>Company</th><th>Target System</th><th>System Type</th><th>Date</th></tr></thead><tbody>';
-        recent.forEach(s => {
-            const dateStr = s.created_at ? new Date(s.created_at).toLocaleDateString() : 'N/A';
-            const badgeClass = s.system_type ? s.system_type.toLowerCase().replace(' ', '-') : 'generic';
-            html += '<tr>';
-            html += '<td style="color:var(--text-primary);font-weight:500;">' + escapeHtml(s.company || 'N/A') + '</td>';
-            html += '<td>' + escapeHtml(s.target_system || 'N/A') + '</td>';
-            html += '<td><span class="badge badge-' + badgeClass + '">' + escapeHtml(s.system_type || 'N/A') + '</span></td>';
-            html += '<td>' + dateStr + '</td>';
-            html += '</tr>';
-        });
-        html += '</tbody></table>';
-        container.innerHTML = html;
+        overview = await response.json();
+        renderStats();
+        renderClusters();
+        renderQueue();
+        renderRecent();
     } catch (err) {
-        showToast('Failed to load dashboard: ' + err.message, 'error');
+        showToast(err.message, 'error');
+        ['clusterTable', 'priorityQueue', 'recentInterviews'].forEach(id => {
+            document.getElementById(id).innerHTML = '<div class="empty-state"><h3>Data unavailable</h3><p>' + escapeHtml(err.message) + '</p></div>';
+        });
     }
+}
+
+function pct(part, total) { return total ? Math.round(part * 100 / total) : 0; }
+function clusterOf(key) { return overview.clusters.find(c => c.key === key); }
+function tag(cluster) {
+    return '<span class="cluster-tag"><i style="background:' + CLUSTER_COLORS[cluster.key] + '"></i>' + escapeHtml(cluster.tag) + '</span>';
+}
+
+function renderStats() {
+    const t = overview.totals;
+    document.getElementById('statSystems').textContent = t.systems;
+    document.getElementById('statCritical').textContent = t.critical;
+    document.getElementById('statCritical').classList.toggle('num-critical', t.critical > 0);
+    document.getElementById('statCriticalNote').textContent = 'Criticality ' + overview.threshold + ' or higher';
+    document.getElementById('statUnscored').textContent = t.unscored;
+    document.getElementById('statInProgress').textContent = t.in_progress;
+}
+
+function renderClusters() {
+    const total = overview.totals.systems;
+    const used = overview.clusters.filter(c => c.systems);
+    document.getElementById('clusterMeta').textContent = used.length + ' of ' + overview.clusters.length + ' connectors in use';
+    document.getElementById('clusterBar').innerHTML = used.map(c =>
+        '<span title="' + escapeHtml(c.label) + ': ' + c.systems + '" style="width:' + (c.systems * 100 / total) + '%;background:' + CLUSTER_COLORS[c.key] + '"></span>'
+    ).join('');
+    document.getElementById('clusterLegend').innerHTML = used.map(c =>
+        '<span><i style="background:' + CLUSTER_COLORS[c.key] + '"></i>' + escapeHtml(c.label) + ' ' + pct(c.systems, total) + '%</span>'
+    ).join('');
+
+    let html = '<table class="cluster-table"><thead><tr><th>Connector</th><th></th><th class="num">Systems</th><th class="num hide-sm">Clients</th><th class="num hide-sm">In progress</th><th class="num">Critical</th><th class="num hide-sm">Awaiting criticality</th><th class="num">Avg criticality</th><th class="num hide-sm">Avg completeness</th></tr></thead><tbody>';
+    overview.clusters.forEach(c => {
+        const pressed = clusterFilter === c.key;
+        html += '<tr tabindex="0" role="button" aria-pressed="' + pressed + '" class="' + (c.systems ? '' : 'is-empty') + '" data-cluster="' + c.key + '" title="Filter the priority queue">';
+        html += '<td>' + tag(c) + '</td>';
+        html += '<td class="num-strong">' + escapeHtml(c.label) + '</td>';
+        html += '<td class="num num-strong">' + c.systems + '</td>';
+        html += '<td class="num hide-sm">' + c.companies + '</td>';
+        html += '<td class="num hide-sm">' + c.in_progress + '</td>';
+        html += '<td class="num ' + (c.critical ? 'num-critical' : '') + '">' + c.critical + '</td>';
+        html += '<td class="num hide-sm">' + c.unscored + '</td>';
+        html += '<td class="num">' + formatScore(c.avg_criticality) + '</td>';
+        html += '<td class="num hide-sm">' + (c.avg_completeness == null ? '—' : formatScore(c.avg_completeness) + '%') + '</td>';
+        html += '</tr>';
+    });
+    html += '</tbody></table>';
+    const container = document.getElementById('clusterTable');
+    container.innerHTML = html;
+    container.querySelectorAll('tr[data-cluster]').forEach(row => {
+        const toggle = () => { clusterFilter = clusterFilter === row.dataset.cluster ? null : row.dataset.cluster; renderClusters(); renderQueue(); };
+        row.addEventListener('click', toggle);
+        row.addEventListener('keydown', e => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); toggle(); } });
+    });
+}
+
+function renderQueue() {
+    const items = overview.priority.filter(s => !clusterFilter || s.cluster === clusterFilter);
+    const meta = document.getElementById('queueMeta');
+    meta.innerHTML = clusterFilter
+        ? escapeHtml(clusterOf(clusterFilter).label) + ' · ' + items.length + ' <button class="btn btn-sm" onclick="clusterFilter=null;renderClusters();renderQueue();">Clear filter</button>'
+        : 'Highest criticality first';
+    const container = document.getElementById('priorityQueue');
+    if (!items.length) {
+        container.innerHTML = '<div class="empty-state"><h3>No target systems here yet</h3><p>Completed interviews appear in this queue</p></div>';
+        return;
+    }
+    let html = '<table class="queue"><thead><tr><th>#</th><th>Target system</th><th class="hide-sm">Connector</th><th class="num">Criticality</th><th class="num hide-sm">Completeness</th><th></th></tr></thead><tbody>';
+    items.slice(0, QUEUE_LIMIT).forEach((s, i) => {
+        const critical = s.criticality_score != null && s.criticality_score >= overview.threshold;
+        const crit = s.criticality_score == null
+            ? '<span class="unset">Not set</span>'
+            : '<span class="crit"><span class="crit-track"><span class="crit-fill' + (critical ? ' is-critical' : '') + '" style="width:' + s.criticality_score + '%"></span></span><span class="crit-value ' + (critical ? 'num-critical' : 'num-strong') + '">' + formatScore(s.criticality_score) + '</span></span>' + suggestedTag(s);
+        html += '<tr>';
+        html += '<td class="queue-rank">' + String(i + 1).padStart(2, '0') + '</td>';
+        const toClarify = s.open_points ? ' · ' + s.open_points + ' to clarify' : '';
+        html += '<td><div class="queue-system">' + escapeHtml(s.target_system || 'Unnamed system') + '</div><div class="queue-company">' + escapeHtml(s.company || 'Unknown client') + toClarify + '</div></td>';
+        html += '<td class="hide-sm">' + tag(clusterOf(s.cluster)) + '</td>';
+        html += '<td class="num">' + crit + '</td>';
+        html += '<td class="num hide-sm">' + (s.completeness_score == null ? '—' : formatScore(s.completeness_score) + '%') + '</td>';
+        html += '<td class="num"><a class="btn btn-sm" href="{{ url_for('interviews_page') }}?session=' + s.id + '">' + ({manual: 'Open', suggested: 'Confirm'}[s.criticality_source] || 'Review') + '</a></td>';
+        html += '</tr>';
+    });
+    html += '</tbody></table>';
+    if (items.length > QUEUE_LIMIT) html += '<div class="stat-note" style="padding:12px 12px 0">' + (items.length - QUEUE_LIMIT) + ' more in Interviews</div>';
+    container.innerHTML = html;
+}
+
+function renderRecent() {
+    const recent = [...overview.priority].sort((a, b) => (b.created_at || '').localeCompare(a.created_at || '')).slice(0, 6);
+    const container = document.getElementById('recentInterviews');
+    if (!recent.length) {
+        container.innerHTML = '<div class="empty-state"><h3>No interviews yet</h3></div>';
+        return;
+    }
+    let html = '<table><thead><tr><th>Client</th><th class="num">Date</th></tr></thead><tbody>';
+    recent.forEach(s => {
+        const date = s.created_at ? new Date(s.created_at).toLocaleDateString('en-GB', {day: '2-digit', month: 'short'}) : '—';
+        html += '<tr class="recent-row"><td><div>' + escapeHtml(s.company || 'Unknown client') + '</div><div class="queue-company">' + escapeHtml(s.target_system || '') + '</div></td><td class="num">' + date + '</td></tr>';
+    });
+    container.innerHTML = html + '</tbody></table>';
 }
 </script>
 {% endblock %}
@@ -784,30 +1065,79 @@ async function loadDashboard() {
 QUESTIONS_TEMPLATE = '''
 {% extends base %}
 {% block content %}
+<style>
+.q-toolbar { display: grid; gap: 12px; margin-bottom: 16px; }
+.q-row { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
+.q-search { flex: 1; min-width: 240px; }
+.q-select { width: auto; padding: 6px 28px 6px 10px; font-size: 13px; background-image: linear-gradient(45deg, transparent 50%, var(--text-muted) 50%), linear-gradient(135deg, var(--text-muted) 50%, transparent 50%); background-position: calc(100% - 14px) 50%, calc(100% - 10px) 50%; background-size: 4px 4px; background-repeat: no-repeat; }
+.q-select-label { font-size: 12px; color: var(--text-muted); display: inline-flex; align-items: center; gap: 8px; }
+.chip { height: 28px; padding: 0 10px; border-radius: 6px; border: 1px solid var(--border-color); background: transparent; color: var(--text-secondary); font: inherit; font-size: 12px; display: inline-flex; align-items: center; gap: 6px; cursor: pointer; transition: background-color 150ms var(--ease), color 150ms var(--ease); }
+.chip:hover { background: var(--bg-hover); color: var(--text-primary); }
+.chip[aria-pressed="true"] { background: var(--bg-raised); color: var(--text-primary); border-color: rgba(241,185,1,0.5); }
+.chip i { width: 6px; height: 6px; border-radius: 50%; display: inline-block; }
+.chip .count { font-family: var(--font-mono); color: var(--text-muted); }
+.q-table td { vertical-align: top; }
+.q-id { font-family: var(--font-mono); font-size: 12px; color: var(--text-muted); width: 56px; }
+.q-text { color: var(--text-primary); line-height: 20px; min-width: 320px; }
+.q-text mark { background: rgba(241,185,1,0.28); color: inherit; border-radius: 2px; padding: 0 1px; }
+.q-crit { display: flex; align-items: center; gap: 8px; justify-content: flex-end; }
+.q-crit-track { display: block; width: 64px; height: 4px; border-radius: 2px; background: var(--bg-raised); overflow: hidden; }
+.q-crit-fill { display: block; height: 100%; background: var(--text-secondary); }
+.q-crit-value { width: 28px; text-align: right; color: var(--text-primary); font-variant-numeric: tabular-nums; }
+.q-unset { color: var(--text-muted); font-size: 12px; }
+.q-actions { white-space: nowrap; text-align: right; }
+.q-table th.num { text-align: right; }
+@media (max-width: 800px) { .q-text { min-width: 220px; } .q-table .hide-sm { display: none; } }
+</style>
+
 <div class="card">
     <div class="card-header">
-        <h2>Interview Questions</h2>
-        <button class="btn btn-primary" onclick="openCreateModal()">+ Add Question</button>
-    </div>
-    <div class="table-container" id="questionsTable">
-        <div class="empty-state">
-            <div class="empty-icon">⏳</div>
-            <h3>Loading...</h3>
+        <h2>Interview questions</h2>
+        <div class="q-row">
+            <span class="card-meta" id="questionCount"></span>
+            <button class="btn btn-primary" onclick="openCreateModal()">Add question</button>
         </div>
     </div>
+    <div class="q-toolbar">
+        <div class="q-row">
+            <input id="qSearch" type="search" class="form-control q-search" placeholder="Search" aria-label="Search questions">
+            <label class="q-select-label">Criticality
+                <select id="qCrit" class="form-control q-select">
+                    <option value="all">All</option>
+                    <option value="high">High (70–100)</option>
+                    <option value="medium">Medium (40–69)</option>
+                    <option value="low">Low (0–39)</option>
+                    <option value="unset">Not set</option>
+                </select>
+            </label>
+            <label class="q-select-label">Sort
+                <select id="qSort" class="form-control q-select">
+                    <option value="id">ID</option>
+                    <option value="crit-desc">Criticality, high first</option>
+                    <option value="crit-asc">Criticality, low first</option>
+                    <option value="text">Question A–Z</option>
+                </select>
+            </label>
+        </div>
+        <div class="q-row" id="qTypes" role="group" aria-label="Filter by system type"></div>
+    </div>
+    <div class="table-container" id="questionsTable">
+        <div class="empty-state"><h3>Loading</h3></div>
+    </div>
+    <div id="questionsPager"></div>
 </div>
 
 <div class="modal-overlay" id="questionModal">
     <div class="modal">
-        <h2 id="modalTitle">Add Question</h2>
+        <h2 id="modalTitle">Add question</h2>
         <form id="questionForm" onsubmit="saveQuestion(event)">
             <input type="hidden" id="questionId">
             <div class="form-group">
-                <label>Question Text</label>
+                <label for="questionText">Question</label>
                 <textarea id="questionText" class="form-control" required></textarea>
             </div>
             <div class="form-group">
-                <label>System Type</label>
+                <label for="questionSystemType">System type</label>
                 <select id="questionSystemType" class="form-control">
                     <option value="Generic">Generic</option>
                     <option value="AD-Azure">AD-Azure</option>
@@ -816,8 +1146,12 @@ QUESTIONS_TEMPLATE = '''
                     <option value="LDAP">LDAP</option>
                 </select>
             </div>
+            <div class="form-group">
+                <label for="questionCriticality">Criticality (0–100)</label>
+                <input type="number" id="questionCriticality" class="form-control" min="0" max="100" step="1" placeholder="Not set">
+            </div>
             <div style="display:flex;gap:12px;justify-content:flex-end;margin-top:24px;">
-                <button type="button" class="btn" style="background:var(--bg-hover);color:var(--text-secondary);" onclick="closeModal()">Cancel</button>
+                <button type="button" class="btn" onclick="closeModal()">Cancel</button>
                 <button type="submit" class="btn btn-primary">Save</button>
             </div>
         </form>
@@ -827,42 +1161,150 @@ QUESTIONS_TEMPLATE = '''
 
 {% block scripts %}
 <script>
-document.addEventListener('DOMContentLoaded', loadQuestions);
+const Q_TYPES = [
+    {value: 'Generic', dot: 'var(--cluster-generic)'},
+    {value: 'AD-Azure', dot: 'var(--cluster-ad)'},
+    {value: 'Target DB', dot: 'var(--cluster-db)'},
+    {value: 'SAP', dot: 'var(--cluster-sap)'},
+    {value: 'LDAP', dot: 'var(--cluster-ldap)'},
+];
+const Q_STATE_KEY = 'spike-admin:questions-view';
+const qState = Object.assign(
+    {query: '', type: 'all', crit: 'all', sort: 'id', page: 1, size: 25},
+    (() => { try { return JSON.parse(localStorage.getItem(Q_STATE_KEY)) || {}; } catch (e) { return {}; } })()
+);
+let allQuestions = [];
+
+document.addEventListener('DOMContentLoaded', () => {
+    const search = document.getElementById('qSearch');
+    search.value = qState.query;
+    document.getElementById('qCrit').value = qState.crit;
+    document.getElementById('qSort').value = qState.sort;
+    let timer;
+    search.addEventListener('input', () => {
+        clearTimeout(timer);
+        timer = setTimeout(() => setQuestionView({query: search.value.trim()}), 150);
+    });
+    document.getElementById('qCrit').addEventListener('change', e => setQuestionView({crit: e.target.value}));
+    document.getElementById('qSort').addEventListener('change', e => setQuestionView({sort: e.target.value}, false));
+    loadQuestions();
+});
+
+function setQuestionView(changes, resetPage = true) {
+    Object.assign(qState, changes);
+    if (resetPage) qState.page = 1;
+    try { localStorage.setItem(Q_STATE_KEY, JSON.stringify(qState)); } catch (e) { /* view state is optional */ }
+    renderQuestions();
+}
+
+function clearQuestionFilters() {
+    document.getElementById('qSearch').value = '';
+    document.getElementById('qCrit').value = 'all';
+    setQuestionView({query: '', type: 'all', crit: 'all'});
+}
 
 async function loadQuestions() {
     try {
         const response = await fetch('/api/questions');
-        const questions = await response.json();
-        const container = document.getElementById('questionsTable');
-
-        if (questions.length === 0) {
-            container.innerHTML = '<div class="empty-state"><div class="empty-icon">❓</div><h3>No questions yet</h3><p>Click "Add Question" to create your first interview question.</p></div>';
-            return;
-        }
-
-        let html = '<table><thead><tr><th>ID</th><th>Question</th><th>System Type</th><th>Actions</th></tr></thead><tbody>';
-        questions.forEach(q => {
-            const badgeClass = q.system_type ? q.system_type.toLowerCase().replace(' ', '-') : 'generic';
-            html += '<tr>';
-            html += '<td>' + q.id + '</td>';
-            html += '<td style="color:var(--text-primary);max-width:400px;">' + escapeHtml(q.question) + '</td>';
-            html += '<td><span class="badge badge-' + badgeClass + '">' + escapeHtml(q.system_type) + '</span></td>';
-            html += '<td><button class="btn btn-sm btn-primary" onclick="editQuestion(' + q.id + ')">Edit</button> ';
-            html += '<button class="btn btn-sm btn-danger" onclick="deleteQuestion(' + q.id + ')">Delete</button></td>';
-            html += '</tr>';
-        });
-        html += '</tbody></table>';
-        container.innerHTML = html;
+        if (!response.ok || response.redirected) throw new Error('Questions unavailable');
+        allQuestions = await response.json();
+        renderQuestions();
     } catch (err) {
         showToast('Failed to load questions: ' + err.message, 'error');
     }
 }
 
+function critBand(score) {
+    if (score == null) return 'unset';
+    return score >= 70 ? 'high' : score >= 40 ? 'medium' : 'low';
+}
+
+function highlight(text, query) {
+    if (!query) return escapeHtml(text);
+    const lower = text.toLocaleLowerCase(), needle = query.toLocaleLowerCase();
+    let out = '', from = 0, at;
+    while ((at = lower.indexOf(needle, from)) !== -1) {
+        out += escapeHtml(text.slice(from, at)) + '<mark>' + escapeHtml(text.slice(at, at + needle.length)) + '</mark>';
+        from = at + needle.length;
+    }
+    return out + escapeHtml(text.slice(from));
+}
+
+function renderTypeChips(base) {
+    const counts = {all: base.length};
+    base.forEach(q => { counts[q.system_type] = (counts[q.system_type] || 0) + 1; });
+    const chip = (value, label, dot) =>
+        '<button class="chip" type="button" aria-pressed="' + (qState.type === value) + '" data-type="' + escapeHtml(value) + '">' +
+        (dot ? '<i style="background:' + dot + '"></i>' : '') + escapeHtml(label) +
+        ' <span class="count">' + (counts[value] || 0) + '</span></button>';
+    const el = document.getElementById('qTypes');
+    el.innerHTML = chip('all', 'All types') + Q_TYPES.map(t => chip(t.value, t.value, t.dot)).join('');
+    el.querySelectorAll('[data-type]').forEach(b => b.addEventListener('click', () => setQuestionView({type: b.dataset.type})));
+}
+
+function renderQuestions() {
+    const query = qState.query.toLocaleLowerCase();
+    // Type counts follow the other filters, so each chip says what you would get.
+    const base = allQuestions.filter(q =>
+        (!query || (q.question || '').toLocaleLowerCase().includes(query) || String(q.id) === query) &&
+        (qState.crit === 'all' || critBand(q.criticality_score) === qState.crit));
+    renderTypeChips(base);
+    const items = base.filter(q => qState.type === 'all' || q.system_type === qState.type);
+
+    const crit = q => q.criticality_score == null ? -1 : q.criticality_score;
+    const sorters = {
+        'id': (a, b) => a.id - b.id,
+        'crit-desc': (a, b) => crit(b) - crit(a) || a.id - b.id,
+        'crit-asc': (a, b) => (crit(a) < 0) - (crit(b) < 0) || crit(a) - crit(b) || a.id - b.id,
+        'text': (a, b) => (a.question || '').trim().localeCompare((b.question || '').trim()),
+    };
+    items.sort(sorters[qState.sort] || sorters.id);
+
+    const pages = Math.max(1, Math.ceil(items.length / qState.size));
+    qState.page = Math.min(Math.max(1, qState.page), pages);
+    const start = (qState.page - 1) * qState.size;
+    const visible = items.slice(start, start + qState.size);
+    const filtered = items.length !== allQuestions.length;
+    document.getElementById('questionCount').textContent = filtered
+        ? items.length + ' of ' + allQuestions.length + ' questions'
+        : allQuestions.length + ' questions';
+
+    const container = document.getElementById('questionsTable');
+    if (!allQuestions.length) {
+        container.innerHTML = '<div class="empty-state"><h3>No questions yet</h3><p>Add the first interview question</p></div>';
+    } else if (!items.length) {
+        container.innerHTML = '<div class="empty-state"><h3>No questions match these filters</h3><p><button class="btn btn-sm" onclick="clearQuestionFilters()">Clear filters</button></p></div>';
+    } else {
+        let html = '<table class="q-table"><thead><tr><th>ID</th><th>Question</th><th class="hide-sm">System type</th><th class="num">Criticality</th><th></th></tr></thead><tbody>';
+        visible.forEach(q => {
+            const badgeClass = q.system_type ? q.system_type.toLowerCase().replace(' ', '-') : 'generic';
+            const score = q.criticality_score == null
+                ? '<span class="q-unset">Not set</span>'
+                : '<span class="q-crit"><span class="q-crit-track"><span class="q-crit-fill" style="width:' + q.criticality_score + '%"></span></span><span class="q-crit-value">' + q.criticality_score + '</span></span>';
+            html += '<tr>';
+            html += '<td class="q-id">' + q.id + '</td>';
+            html += '<td class="q-text">' + highlight((q.question || '').trim(), qState.query) + '</td>';
+            html += '<td class="hide-sm"><span class="badge badge-' + badgeClass + '">' + escapeHtml(q.system_type) + '</span></td>';
+            html += '<td class="num">' + score + '</td>';
+            html += '<td class="q-actions"><button class="btn btn-sm" onclick="editQuestion(' + q.id + ')">Edit</button> ';
+            html += '<button class="btn btn-sm btn-danger" onclick="deleteQuestion(' + q.id + ')">Delete</button></td>';
+            html += '</tr>';
+        });
+        container.innerHTML = html + '</tbody></table>';
+    }
+    renderPager(document.getElementById('questionsPager'), {
+        page: qState.page, pages, total: items.length, size: qState.size, noun: 'questions',
+        onPage: page => setQuestionView({page}, false),
+        onSize: size => setQuestionView({size}),
+    });
+}
+
 function openCreateModal() {
-    document.getElementById('modalTitle').textContent = 'Add Question';
+    document.getElementById('modalTitle').textContent = 'Add question';
     document.getElementById('questionId').value = '';
     document.getElementById('questionText').value = '';
     document.getElementById('questionSystemType').value = 'Generic';
+    document.getElementById('questionCriticality').value = '';
     document.getElementById('questionModal').classList.add('active');
 }
 
@@ -874,10 +1316,11 @@ async function editQuestion(id) {
     try {
         const response = await fetch('/api/questions/' + id);
         const q = await response.json();
-        document.getElementById('modalTitle').textContent = 'Edit Question';
+        document.getElementById('modalTitle').textContent = 'Edit question';
         document.getElementById('questionId').value = q.id;
         document.getElementById('questionText').value = q.question;
         document.getElementById('questionSystemType').value = q.system_type;
+        document.getElementById('questionCriticality').value = q.criticality_score ?? '';
         document.getElementById('questionModal').classList.add('active');
     } catch (err) {
         showToast('Failed to load question: ' + err.message, 'error');
@@ -889,7 +1332,8 @@ async function saveQuestion(e) {
     const id = document.getElementById('questionId').value;
     const data = {
         question: document.getElementById('questionText').value,
-        system_type: document.getElementById('questionSystemType').value
+        system_type: document.getElementById('questionSystemType').value,
+        criticality_score: document.getElementById('questionCriticality').value
     };
 
     try {
@@ -900,10 +1344,13 @@ async function saveQuestion(e) {
             headers: {'Content-Type': 'application/json'},
             body: JSON.stringify(data)
         });
-        if (!response.ok) throw new Error('Failed to save');
+        if (!response.ok) {
+            const body = await response.json().catch(() => ({}));
+            throw new Error(body.error || 'Failed to save');
+        }
         closeModal();
         loadQuestions();
-        showToast(id ? 'Question updated!' : 'Question created!', 'success');
+        showToast(id ? 'Question updated' : 'Question created', 'success');
     } catch (err) {
         showToast('Failed to save question: ' + err.message, 'error');
     }
@@ -915,7 +1362,7 @@ async function deleteQuestion(id) {
         const response = await fetch('/api/questions/' + id, {method: 'DELETE'});
         if (!response.ok) throw new Error('Failed to delete');
         loadQuestions();
-        showToast('Question deleted!', 'success');
+        showToast('Question deleted', 'success');
     } catch (err) {
         showToast('Failed to delete question: ' + err.message, 'error');
     }
@@ -934,7 +1381,7 @@ INTERVIEWS_TEMPLATE = '''
         <span style="font-size:0.85rem;color:var(--text-muted);" id="inProgressCount"></span>
     </div>
     <div class="table-container" id="inProgressTable"><div class="empty-state">Loading...</div></div>
-    <div id="activePager" style="padding:16px"></div>
+    <div id="activePager"></div>
 </div>
 <div class="card">
     <div class="card-header">
@@ -943,17 +1390,17 @@ INTERVIEWS_TEMPLATE = '''
     </div>
     <div class="table-container" id="sessionsTable">
         <div class="empty-state">
-            <div class="empty-icon">⏳</div>
-            <h3>Loading...</h3>
+            
+            <h3>Loading</h3>
         </div>
     </div>
-    <div id="completedPager" style="padding:16px"></div>
+    <div id="completedPager"></div>
 </div>
 
 <div class="modal-overlay" id="sessionModal" role="dialog" aria-modal="true" aria-labelledby="sessionModalTitle">
     <div class="modal interview-dialog">
         <div class="interview-dialog-header">
-            <div><div class="detail-eyebrow">INTERVIEW DETAILS</div><h2 id="sessionModalTitle">Interview Details</h2></div>
+            <div><div class="detail-eyebrow">Interview details</div><h2 id="sessionModalTitle">Interview Details</h2></div>
             <button class="detail-close" aria-label="Close interview details" onclick="closeSessionModal()">&times;</button>
         </div>
         <div id="sessionModalContent"></div>
@@ -963,7 +1410,11 @@ INTERVIEWS_TEMPLATE = '''
 
 {% block scripts %}
 <script>
-document.addEventListener('DOMContentLoaded', loadSessions);
+document.addEventListener('DOMContentLoaded', () => {
+    loadSessions();
+    const sessionId = Number(new URLSearchParams(location.search).get('session'));
+    if (sessionId) viewSession(sessionId);
+});
 setInterval(() => { if (!document.hidden) loadSessions(); }, 5000);
 let loadingSessions = false;
 const interviewPages = {active: 1, completed: 1};
@@ -987,21 +1438,11 @@ function goToInterviewPage(group, page) {
 }
 function renderInterviewPager(group, data) {
     interviewPages[group] = data.page;
-    const start = data.total ? (data.page - 1) * data.page_size + 1 : 0;
-    const end = Math.min(data.page * data.page_size, data.total);
-    const visible = [...new Set([1, data.pages, data.page - 1, data.page, data.page + 1])].filter(p => p >= 1 && p <= data.pages).sort((a,b) => a-b);
-    let numbers = '';
-    visible.forEach((page, index) => {
-        if (index && page - visible[index-1] > 1) numbers += '<span class="pager-gap">…</span>';
-        numbers += '<button class="pager-button" ' + (page === data.page ? 'aria-current="page"' : '') + ' aria-label="Page ' + page + '" onclick="goToInterviewPage(&quot;' + group + '&quot;, ' + page + ')">' + page + '</button>';
+    renderPager(document.getElementById(group + 'Pager'), {
+        page: data.page, pages: data.pages, total: data.total, size: data.page_size, noun: 'interviews',
+        onPage: page => goToInterviewPage(group, page),
+        onSize: size => changeInterviewPageSize(group, size),
     });
-    const pager = document.getElementById(group + 'Pager');
-    pager.className = 'interview-pager';
-    pager.innerHTML = '<div class="pager-summary"><strong>' + start + '–' + end + '</strong> of ' + data.total + ' interviews</div>' +
-        '<div class="pager-controls"><label class="pager-size">Rows per page <select aria-label="' + group + ' rows per page" onchange="changeInterviewPageSize(&quot;' + group + '&quot;, this.value)">' +
-        [10, 25, 50, 100].map(size => '<option value="' + size + '" ' + (size === data.page_size ? 'selected' : '') + '>' + size + '</option>').join('') + '</select></label>' +
-        '<nav class="pager-pages" aria-label="' + group + ' interview pages"><button class="pager-button" aria-label="Previous page" ' + (data.page <= 1 ? 'disabled' : '') + ' onclick="changeInterviewPage(&quot;' + group + '&quot;, -1)">&#8249;</button>' + numbers +
-        '<button class="pager-button" aria-label="Next page" ' + (data.page >= data.pages ? 'disabled' : '') + ' onclick="changeInterviewPage(&quot;' + group + '&quot;, 1)">&#8250;</button></nav></div>';
 }
 
 async function loadSessions() {
@@ -1022,7 +1463,7 @@ async function loadSessions() {
         renderInterviewPager('active', activePage);
         renderInterviewPager('completed', completedPage);
         document.getElementById('inProgressCount').textContent = activePage.total + ' in progress';
-        let activeHtml = '<table><thead><tr><th>Company</th><th>Target System</th><th>System Type</th><th>User</th><th>Status</th><th>Progress</th><th>Actions</th></tr></thead><tbody>';
+        let activeHtml = '<table><thead><tr><th>Company</th><th>Target system</th><th>System type</th><th>User</th><th>Status</th><th>Progress</th><th>Actions</th></tr></thead><tbody>';
         active.forEach(s => {
             activeHtml += '<tr><td>' + escapeHtml(s.company || 'Not entered yet') + '</td>';
             activeHtml += '<td>' + escapeHtml(s.target_system || 'Not entered yet') + '</td>';
@@ -1030,7 +1471,7 @@ async function loadSessions() {
             activeHtml += '<td>' + escapeHtml(s.owner) + '</td>';
             activeHtml += '<td>' + escapeHtml(s.status_label) + '</td>';
             activeHtml += '<td style="min-width:130px"><div>' + s.progress + '%</div><progress aria-label="Questionnaire completion" max="100" value="' + s.progress + '" style="width:100%;accent-color:var(--accent-primary)"></progress></td>';
-            activeHtml += '<td><button class="btn btn-sm btn-primary" data-thread-id="' + escapeHtml(s.thread_id).replace(/"/g, '&quot;') + '" onclick="viewSession(this.dataset.threadId, true)">View</button></td></tr>';
+            activeHtml += '<td><button class="btn btn-sm" data-thread-id="' + escapeHtml(s.thread_id).replace(/"/g, '&quot;') + '" onclick="viewSession(this.dataset.threadId, true)">View</button></td></tr>';
         });
         activeHtml += '</tbody></table>';
         document.getElementById('inProgressTable').innerHTML = active.length ? activeHtml : '<div class="empty-state">No interviews in progress</div>';
@@ -1038,11 +1479,11 @@ async function loadSessions() {
         document.getElementById('sessionCount').textContent = completedPage.total + ' completed';
 
         if (sessions.length === 0) {
-            container.innerHTML = '<div class="empty-state"><div class="empty-icon">🎤</div><h3>No interviews yet</h3><p>Interviews will appear here once users start the onboarding process.</p></div>';
+            container.innerHTML = '<div class="empty-state"><h3>No interviews yet</h3><p>Interviews will appear here once users start the onboarding process.</p></div>';
             return;
         }
 
-        let html = '<table><thead><tr><th>Company</th><th>Target System</th><th>System Type</th><th>Date</th><th>Actions</th></tr></thead><tbody>';
+        let html = '<table><thead><tr><th>Company</th><th>Target system</th><th>System type</th><th>Completeness</th><th>Criticality</th><th>Date</th><th>Actions</th></tr></thead><tbody>';
         sessions.forEach(s => {
             const dateStr = s.created_at ? new Date(s.created_at).toLocaleDateString() : 'N/A';
             const badgeClass = s.system_type ? s.system_type.toLowerCase().replace(' ', '-') : 'generic';
@@ -1050,8 +1491,10 @@ async function loadSessions() {
             html += '<td style="color:var(--text-primary);font-weight:500;">' + escapeHtml(s.company || 'N/A') + '</td>';
             html += '<td>' + escapeHtml(s.target_system || 'N/A') + '</td>';
             html += '<td><span class="badge badge-' + badgeClass + '">' + escapeHtml(s.system_type || 'N/A') + '</span></td>';
+            html += '<td class="score-cell">' + formatScore(s.completeness_score) + (s.completeness_score == null ? '' : '%') + '</td>';
+            html += '<td class="score-cell">' + (s.effective_criticality == null ? '<span class="score-unset">Not set</span>' : formatScore(s.effective_criticality) + suggestedTag(s)) + '</td>';
             html += '<td>' + dateStr + '</td>';
-            html += '<td><button class="btn btn-sm btn-primary" onclick="viewSession(' + s.id + ')">View</button></td>';
+            html += '<td><button class="btn btn-sm" onclick="viewSession(' + s.id + ')">View</button></td>';
             html += '</tr>';
         });
         html += '</tbody></table>';
@@ -1077,149 +1520,219 @@ function closeSessionModal() {
 CLIENTS_TEMPLATE = '''
 {% extends base %}
 {% block content %}
-<div class="card">
-    <div class="card-header">
-        <h2>Clients - Interview Overview</h2>
-        <span style="font-size:0.85rem;color:var(--text-muted);" id="clientCount">Loading...</span>
-    </div>
-    <div id="clientsContainer">
-        <div class="empty-state">
-            <div class="empty-icon">⏳</div>
-            <h3>Loading clients...</h3>
-        </div>
-    </div>
+<style>
+.visually-hidden { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
+.cl-intro { display: flex; align-items: flex-end; justify-content: space-between; gap: 24px; margin-bottom: 20px; }
+.cl-intro p { color: var(--text-secondary); font-size: 13px; line-height: 20px; max-width: 640px; }
+.cl-search { width: 280px; }
+.cl-list { display: grid; gap: 16px; }
+.cl-client { background: var(--bg-card); border: 1px solid var(--border-color); border-radius: 12px; overflow: hidden; }
+.cl-head { display: flex; align-items: center; justify-content: space-between; gap: 16px; padding: 18px 20px; border-bottom: 1px solid var(--border-color); }
+.cl-name { font-size: 16px; line-height: 24px; font-weight: 500; color: var(--text-primary); }
+.cl-meta { margin-top: 2px; display: flex; flex-wrap: wrap; align-items: center; gap: 6px 12px; font-size: 12px; color: var(--text-muted); }
+.cl-meta .cluster-tag { min-width: 0; height: 20px; font-size: 11px; }
+.cl-actions { display: flex; align-items: center; gap: 12px; flex-shrink: 0; }
+.cl-hint { font-size: 12px; color: var(--text-muted); white-space: nowrap; }
+.cl-table { width: 100%; border-collapse: collapse; table-layout: fixed; }
+/* Same column widths in every client card, so the columns line up down the page. */
+.cl-table th:nth-child(2) { width: 104px; } .cl-table th:nth-child(3) { width: 128px; } .cl-table th:nth-child(4) { width: 120px; }
+.cl-table th:nth-child(5) { width: 150px; } .cl-table th:nth-child(6) { width: 104px; } .cl-table th:nth-child(7) { width: 168px; }
+.cl-system { overflow-wrap: anywhere; }
+.cl-table th { text-align: left; font-weight: 400; font-size: 12px; color: var(--text-muted); padding: 10px 20px; border-bottom: 1px solid var(--border-color); }
+.cl-table td { padding: 12px 20px; border-bottom: 1px solid var(--border-color); font-size: 13px; color: var(--text-secondary); vertical-align: middle; }
+.cl-table tr:last-child td { border-bottom: 0; }
+.cl-table tbody tr { transition: background-color 150ms var(--ease); }
+.cl-table tbody tr:hover { background: var(--bg-hover); }
+.cl-table .num { text-align: right; font-variant-numeric: tabular-nums; white-space: nowrap; }
+.cl-table .act { text-align: right; width: 1%; white-space: nowrap; }
+.cl-system { color: var(--text-primary); font-weight: 500; }
+.cl-open { color: var(--text-primary); }
+.cl-none { color: var(--text-muted); }
+.cl-critical { color: var(--accent-danger); }
+.cluster-tag { display: inline-flex; align-items: center; gap: 6px; min-width: 56px; height: 22px; padding: 0 8px; border-radius: 6px; border: 1px solid var(--border-color); background: var(--bg-raised); font-family: var(--font-mono); font-size: 12px; color: var(--text-secondary); }
+.cluster-tag i { width: 6px; height: 6px; border-radius: 50%; display: inline-block; }
+.btn[aria-busy="true"] { cursor: progress; opacity: 0.75; }
+.btn .spinner { width: 12px; height: 12px; border-radius: 50%; border: 1.5px solid currentColor; border-right-color: transparent; animation: cl-spin 700ms linear infinite; }
+@keyframes cl-spin { to { transform: rotate(360deg); } }
+@media (prefers-reduced-motion: reduce) { .btn .spinner { animation-duration: 2s; } }
+@media (max-width: 800px) {
+    .cl-intro, .cl-head { flex-direction: column; align-items: stretch; }
+    .cl-search { width: 100%; }
+    .cl-table .hide-sm { display: none; }
+    .cl-table th, .cl-table td { padding-left: 14px; padding-right: 14px; }
+    .cl-table th:nth-child(2) { width: 72px; } .cl-table th:nth-child(5) { width: 120px; } .cl-table th:nth-child(7) { width: 132px; }
+}
+</style>
+
+<div class="cl-intro">
+    <p>Generate the Solution Design of one target system, or one document per client that covers all of its target systems. Open points from the answer review are listed at the end of each design.</p>
+    <input id="clientSearch" type="search" class="form-control cl-search" placeholder="Search clients or systems" aria-label="Search clients or target systems">
+</div>
+<div class="card-meta" id="clientCount" style="margin-bottom:12px">Loading</div>
+<div id="clientsContainer" class="cl-list">
+    <div class="card"><div class="empty-state"><h3>Loading clients</h3></div></div>
 </div>
 {% endblock %}
 
 {% block scripts %}
 <script>
-document.addEventListener('DOMContentLoaded', loadClients);
+const CL_CLUSTERS = {
+    'AD-Azure': {tag: 'AD', color: 'var(--cluster-ad)'},
+    'SAP': {tag: 'SAP', color: 'var(--cluster-sap)'},
+    'Target DB': {tag: 'DB', color: 'var(--cluster-db)'},
+    'LDAP': {tag: 'LDAP', color: 'var(--cluster-ldap)'},
+};
+const CL_THRESHOLD = 70;
+let clientSessions = [];
+
+document.addEventListener('DOMContentLoaded', () => {
+    let timer;
+    document.getElementById('clientSearch').addEventListener('input', () => {
+        clearTimeout(timer);
+        timer = setTimeout(renderClients, 120);
+    });
+    loadClients();
+});
+
+function connectorTag(systemType) {
+    const c = CL_CLUSTERS[systemType] || {tag: 'GEN', color: 'var(--cluster-generic)'};
+    return '<span class="cluster-tag" title="' + escapeHtml(systemType || 'Generic') + '"><i style="background:' + c.color + '"></i>' + c.tag + '</span>';
+}
+
+function formatDate(value) {
+    return value ? new Date(value).toLocaleDateString(undefined, {year: 'numeric', month: 'short', day: 'numeric'}) : '—';
+}
 
 async function loadClients() {
     try {
         const response = await fetch('/api/sessions');
-        if (!response.ok) throw new Error('Failed to load sessions');
-        const sessions = await response.json();
-
-        const grouped = {};
-        sessions.forEach(s => {
-            const company = s.company || 'Unknown';
-            if (!grouped[company]) grouped[company] = [];
-            grouped[company].push(s);
-        });
-
-        const container = document.getElementById('clientsContainer');
-        const countEl = document.getElementById('clientCount');
-        const companies = Object.keys(grouped);
-        countEl.textContent = companies.length + ' client' + (companies.length !== 1 ? 's' : '');
-
-        if (companies.length === 0) {
-            container.innerHTML = '<div class="empty-state"><div class="empty-icon">🏢</div><h3>No clients found</h3><p>Clients will appear here once interviews are completed.</p></div>';
-            return;
-        }
-
-        let html = '';
-        companies.forEach(company => {
-            const companySessions = grouped[company];
-            html += '<div class="card" style="margin-bottom:20px;">';
-            html += '<div class="card-header"><h3>' + escapeHtml(company) + '</h3>';
-            html += '<button class="btn btn-primary btn-sm" data-company="' + escapeHtml(company) + '" onclick="generateAllSolutionDesigns(this.dataset.company, this)">Generate All Solution Designs</button>';
-            html += '</div>';
-            html += '<div class="table-container"><table><thead><tr><th>Target System</th><th>System Type</th><th>Date</th><th>Action</th></tr></thead><tbody>';
-            companySessions.forEach(s => {
-                const dateStr = s.created_at ? new Date(s.created_at).toLocaleDateString('en-US', {year:'numeric',month:'short',day:'numeric'}) : 'N/A';
-                const badgeClass = s.system_type ? s.system_type.toLowerCase().replace(' ', '-') : 'generic';
-                html += '<tr>';
-                html += '<td style="color:var(--text-primary);font-weight:500;">' + escapeHtml(s.target_system || 'N/A') + '</td>';
-                html += '<td><span class="badge badge-' + badgeClass + '">' + escapeHtml(s.system_type || 'N/A') + '</span></td>';
-                html += '<td>' + dateStr + '</td>';
-                html += '<td><button class="btn btn-primary btn-sm" onclick="generateSolutionDesign(' + s.id + ', this)"><svg xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 24 24" stroke-width="1.5" stroke="currentColor" width="14" height="14"><path stroke-linecap="round" stroke-linejoin="round" d="M9.594 3.94c.09-.542.56-.94 1.11-.94h2.593c.55 0 1.02.398 1.11.94l.213 1.281c.063.374.313.686.645.87.074.04.147.083.22.127.324.196.72.257 1.075.124l1.217-.456a1.125 1.125 0 011.37.49l1.296 2.247a1.125 1.125 0 01-.26 1.431l-1.003.827c-.293.24-.438.613-.431.992a6.759 6.759 0 010 .255c-.007.378.138.75.43.99l1.005.828c.424.35.534.954.26 1.43l-1.298 2.247a1.125 1.125 0 01-1.369.491l-1.217-.456c-.355-.133-.75-.072-1.076.124a6.57 6.57 0 01-.22.128c-.331.183-.581.495-.644.869l-.213 1.28c-.09.543-.56.941-1.11.941h-2.594c-.55 0-1.02-.398-1.11-.94l-.213-1.281c-.062-.374-.312-.686-.644-.87a6.52 6.52 0 01-.22-.127c-.325-.196-.72-.257-1.076-.124l-1.217.456a1.125 1.125 0 01-1.369-.49l-1.297-2.247a1.125 1.125 0 01.26-1.431l1.004-.827c.292-.24.437-.613.43-.992a6.932 6.932 0 010-.255c.007-.378-.138-.75-.43-.99l-1.004-.828a1.125 1.125 0 01-.26-1.43l1.297-2.247a1.125 1.125 0 011.37-.491l1.216.456c.356.133.751.072 1.076-.124.072-.044.146-.087.22-.128.332-.183.582-.495.644-.869l.214-1.281z"/><path stroke-linecap="round" stroke-linejoin="round" d="M15 12a3 3 0 11-6 0 3 3 0 016 0z"/></svg> Generate</button></td>';
-                html += '</tr>';
-            });
-            html += '</tbody></table></div></div>';
-        });
-
-        container.innerHTML = html;
+        if (!response.ok || response.redirected) throw new Error('Interviews unavailable');
+        clientSessions = await response.json();
+        renderClients();
     } catch (err) {
-        showToast('Failed to load clients: ' + err.message, 'error');
+        document.getElementById('clientCount').textContent = '';
+        document.getElementById('clientsContainer').innerHTML = '<div class="card"><div class="empty-state"><h3>Clients unavailable</h3><p>' + escapeHtml(err.message) + '</p></div></div>';
     }
 }
 
-async function generateSolutionDesign(sessionId, btn) {
-    const originalText = btn.innerHTML;
-    btn.innerHTML = '<svg width="14" height="14" viewBox="0 0 24 24" style="animation:spin 1s linear infinite;" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="10" stroke-dasharray="31.4 31.4" stroke-linecap="round"/></svg> Generating...';
-    btn.disabled = true;
-    btn.style.opacity = '0.7';
+function renderClients() {
+    const query = document.getElementById('clientSearch').value.trim().toLocaleLowerCase();
+    const grouped = new Map();
+    clientSessions.forEach(s => {
+        const company = s.company || 'Unknown client';
+        if (!grouped.has(company)) grouped.set(company, []);
+        grouped.get(company).push(s);
+    });
+    const companies = [...grouped.keys()].sort((a, b) => a.localeCompare(b));
+    const visible = companies.filter(company => !query || company.toLocaleLowerCase().includes(query) ||
+        grouped.get(company).some(s => (s.target_system || '').toLocaleLowerCase().includes(query)));
 
+    const systems = clientSessions.length;
+    document.getElementById('clientCount').textContent = companies.length + (companies.length === 1 ? ' client' : ' clients') +
+        ' · ' + systems + (systems === 1 ? ' target system' : ' target systems') +
+        (query ? ' · ' + visible.length + ' shown' : '');
+
+    const container = document.getElementById('clientsContainer');
+    if (!companies.length) {
+        container.innerHTML = '<div class="card"><div class="empty-state"><h3>No clients yet</h3><p>Clients appear here once an interview is completed</p></div></div>';
+        return;
+    }
+    if (!visible.length) {
+        container.innerHTML = '<div class="card"><div class="empty-state"><h3>No client matches this search</h3></div></div>';
+        return;
+    }
+    container.innerHTML = visible.map(company => clientCard(company, grouped.get(company))).join('');
+}
+
+function clientCard(company, sessions) {
+    sessions = [...sessions].sort((a, b) => (a.system_type || '').localeCompare(b.system_type || '') ||
+        (a.target_system || '').localeCompare(b.target_system || ''));
+    const types = [...new Set(sessions.map(s => s.system_type))];
+    const latest = sessions.map(s => s.created_at).filter(Boolean).sort().pop();
+    const many = sessions.length > 1;
+    let html = '<section class="cl-client" aria-label="' + escapeHtml(company) + '">';
+    html += '<div class="cl-head"><div><div class="cl-name">' + escapeHtml(company) + '</div>';
+    html += '<div class="cl-meta">' + types.map(connectorTag).join('') + '<span>' + sessions.length +
+        (many ? ' target systems' : ' target system') + ' · last interview ' + formatDate(latest) + '</span></div></div>';
+    if (many) {
+        html += '<div class="cl-actions"><span class="cl-hint">One document, ' + sessions.length + ' chapters</span>' +
+            '<button class="btn btn-primary btn-sm" data-company="' + escapeHtml(company) + '" onclick="generateAllSolutionDesigns(this.dataset.company, this)">Generate combined design</button></div>';
+    }
+    html += '</div>';
+    html += '<table class="cl-table"><thead><tr><th>Target system</th><th>Connector</th><th class="hide-sm">Interview</th>' +
+        '<th class="num hide-sm">Completeness</th><th class="num">Criticality</th><th class="num hide-sm">To clarify</th><th class="act"><span class="visually-hidden">Action</span></th></tr></thead><tbody>';
+    sessions.forEach(s => {
+        const crit = s.effective_criticality;
+        const critHtml = crit == null ? '<span class="cl-none">Not set</span>'
+            : '<span class="' + (crit >= CL_THRESHOLD ? 'cl-critical' : 'cl-open') + '">' + formatScore(crit) + '</span>' + suggestedTag(s);
+        const open = s.open_points == null ? '<span class="cl-none">Not reviewed</span>'
+            : s.open_points ? '<span class="cl-open">' + s.open_points + '</span>' : '<span class="cl-none">None</span>';
+        html += '<tr>';
+        html += '<td class="cl-system">' + escapeHtml(s.target_system || 'Unnamed system') + '</td>';
+        html += '<td>' + connectorTag(s.system_type) + '</td>';
+        html += '<td class="hide-sm">' + formatDate(s.created_at) + '</td>';
+        html += '<td class="num hide-sm">' + (s.completeness_score == null ? '<span class="cl-none">—</span>' : formatScore(s.completeness_score) + '%') + '</td>';
+        html += '<td class="num">' + critHtml + '</td>';
+        html += '<td class="num hide-sm">' + open + '</td>';
+        html += '<td class="act"><button class="btn btn-sm" onclick="generateSolutionDesign(' + Number(s.id) + ', this)">' + (many ? 'Generate' : 'Generate design') + '</button></td>';
+        html += '</tr>';
+    });
+    return html + '</tbody></table></section>';
+}
+
+function downloadName(response, fallback) {
+    const disposition = response.headers.get('Content-Disposition') || '';
+    const star = disposition.match(/filename\\*=UTF-8''([^;]+)/i);
+    if (star) return decodeURIComponent(star[1]);
+    const plain = disposition.match(/filename="?([^";]+)"?/i);
+    return plain ? plain[1] : fallback;
+}
+
+async function runGeneration(btn, busyLabel, request, fallbackName) {
+    if (btn.getAttribute('aria-busy') === 'true') return;
+    const original = btn.innerHTML;
+    btn.setAttribute('aria-busy', 'true');
+    btn.disabled = true;
+    btn.innerHTML = '<span class="spinner" aria-hidden="true"></span>' + busyLabel;
     try {
-        const response = await fetch('/api/generate-solution-design/' + sessionId, {method: 'POST'});
+        const response = await request();
         if (!response.ok) {
-            const data = await response.json();
+            const data = await response.json().catch(() => ({}));
             throw new Error(data.error || 'Generation failed');
         }
-
-        const blob = await response.blob();
-        const url = window.URL.createObjectURL(blob);
-        const a = document.createElement('a');
-        a.href = url;
-        const disposition = response.headers.get('Content-Disposition');
-        a.download = disposition ? disposition.split('filename=')[1].replace(/"/g, '') : 'solution_design.docx';
-        document.body.appendChild(a);
-        a.click();
-        window.URL.revokeObjectURL(url);
-        a.remove();
-
-        showToast('Solution Design generated successfully!', 'success');
+        const name = downloadName(response, fallbackName);
+        const facts = response.headers.get('X-Interview-Facts');
+        const url = URL.createObjectURL(await response.blob());
+        const link = document.createElement('a');
+        link.href = url;
+        link.download = name;
+        document.body.appendChild(link);
+        link.click();
+        link.remove();
+        URL.revokeObjectURL(url);
+        showToast('Downloaded ' + name + (facts ? ' · interview facts included: ' + facts : ''), 'success');
     } catch (err) {
-        showToast('Failed to generate: ' + err.message, 'error');
+        showToast('Solution design not generated: ' + err.message, 'error');
     } finally {
-        btn.innerHTML = originalText;
+        btn.innerHTML = original;
         btn.disabled = false;
-        btn.style.opacity = '1';
+        btn.removeAttribute('aria-busy');
     }
 }
 
-async function generateAllSolutionDesigns(company, btn) {
-    const originalText = btn.innerHTML;
-    btn.innerHTML = '<svg width="14" height="14" viewBox="0 0 24 24" style="animation:spin 1s linear infinite;" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="10" stroke-dasharray="31.4 31.4" stroke-linecap="round"/></svg> Generating All...';
-    btn.disabled = true;
-    btn.style.opacity = '0.7';
+function generateSolutionDesign(sessionId, btn) {
+    return runGeneration(btn, 'Generating', () => fetch('/api/generate-solution-design/' + sessionId, {method: 'POST'}),
+        'solution_design.docx');
+}
 
-    try {
-        const response = await fetch('/api/generate-all-solution-designs', {
-            method: 'POST',
-            headers: {'Content-Type': 'application/json'},
-            body: JSON.stringify({company: company})
-        });
-        if (!response.ok) {
-            const data = await response.json();
-            throw new Error(data.error || 'Generation failed');
-        }
-
-        const blob = await response.blob();
-        const url = window.URL.createObjectURL(blob);
-        const a = document.createElement('a');
-        a.href = url;
-        const disposition = response.headers.get('Content-Disposition');
-        a.download = disposition ? disposition.split('filename=')[1].replace(/"/g, '') : 'solution_designs_all.docx';
-        document.body.appendChild(a);
-        a.click();
-        window.URL.revokeObjectURL(url);
-        a.remove();
-
-        showToast('All Solution Designs generated successfully!', 'success');
-    } catch (err) {
-        showToast('Failed to generate: ' + err.message, 'error');
-    } finally {
-        btn.innerHTML = originalText;
-        btn.disabled = false;
-        btn.style.opacity = '1';
-    }
+function generateAllSolutionDesigns(company, btn) {
+    return runGeneration(btn, 'Generating, about 30 s', () => fetch('/api/generate-all-solution-designs', {
+        method: 'POST',
+        headers: {'Content-Type': 'application/json'},
+        body: JSON.stringify({company: company}),
+    }), 'solution_design_all_systems.docx');
 }
 </script>
-<style>
-@keyframes spin { from { transform: rotate(0deg); } to { transform: rotate(360deg); } }
-</style>
 {% endblock %}'''
 
 def render_page(template_str, **kwargs):
@@ -1257,7 +1770,7 @@ def logout():
 def dashboard():
     return render_page(
         DASHBOARD_TEMPLATE,
-        page_title='Dashboard',
+        page_title='Overview',
         active_page='dashboard',
     )
 
@@ -1288,16 +1801,63 @@ def clients_page():
         active_page='clients',
     )
 
+class ScoreError(ValueError):
+    pass
+
+
+def parse_score(value, *, integer=False):
+    """Validate an admin-entered 0-100 score; None/'' clears it."""
+    if value is None or value == '':
+        return None
+    if isinstance(value, bool):
+        raise ScoreError('score must be a number between 0 and 100')
+    try:
+        number = float(value)
+    except (TypeError, ValueError):
+        raise ScoreError('score must be a number between 0 and 100')
+    if not 0 <= number <= 100:
+        raise ScoreError('score must be between 0 and 100')
+    if integer:
+        if number != int(number):
+            raise ScoreError('score must be an integer')
+        return int(number)
+    return round(number, 2)
+
+
+def score_json(value):
+    return None if value is None else float(value)
+
+
+def session_scores(s):
+    """Scores of an interview: manual criticality wins over the suggested one."""
+    manual, suggested = score_json(s.criticality_score), score_json(s.suggested_criticality)
+    review = s.answer_review if isinstance(s.answer_review, dict) else None
+    return {
+        'completeness_score': score_json(s.completeness_score),
+        'criticality_score': manual,
+        'suggested_criticality': suggested,
+        'effective_criticality': effective_criticality(manual, suggested),
+        'criticality_source': 'manual' if manual is not None else ('suggested' if suggested is not None else None),
+        'reviewed': review is not None,
+        'open_points': len(open_review_items(review.get('items'))) if review else None,
+    }
+
+
+def question_json(q):
+    return {
+        'id': q.id,
+        'question': q.question,
+        'system_type': q.system_type,
+        'criticality_score': q.criticality_score,
+    }
+
+
 @app.route('/api/questions', methods=['GET'])
 @login_required
 def api_get_questions():
     with get_db() as db:
         questions = db.query(Question).order_by(Question.id.asc()).all()
-        return jsonify([{
-            'id': q.id,
-            'question': q.question,
-            'system_type': q.system_type
-        } for q in questions])
+        return jsonify([question_json(q) for q in questions])
 
 @app.route('/api/questions', methods=['POST'])
 @login_required
@@ -1306,19 +1866,21 @@ def api_create_question():
     if not data or not data.get('question'):
         return jsonify({'error': 'question is required'}), 400
 
+    try:
+        criticality = parse_score(data.get('criticality_score'), integer=True)
+    except ScoreError as e:
+        return jsonify({'error': str(e)}), 400
+
     with get_db() as db:
         question = Question(
             question=data['question'],
-            system_type=data.get('system_type', 'Generic')
+            system_type=data.get('system_type', 'Generic'),
+            criticality_score=criticality,
         )
         db.add(question)
         db.commit()
         db.refresh(question)
-        return jsonify({
-            'id': question.id,
-            'question': question.question,
-            'system_type': question.system_type
-        }), 201
+        return jsonify(question_json(question)), 201
 
 @app.route('/api/questions/<int:question_id>', methods=['GET'])
 @login_required
@@ -1327,11 +1889,7 @@ def api_get_question(question_id):
         q = db.query(Question).filter(Question.id == question_id).first()
         if not q:
             return jsonify({'error': 'Question not found'}), 404
-        return jsonify({
-            'id': q.id,
-            'question': q.question,
-            'system_type': q.system_type
-        })
+        return jsonify(question_json(q))
 
 @app.route('/api/questions/<int:question_id>', methods=['PUT'])
 @login_required
@@ -1349,14 +1907,15 @@ def api_update_question(question_id):
             q.question = data['question']
         if 'system_type' in data:
             q.system_type = data['system_type']
+        if 'criticality_score' in data:
+            try:
+                q.criticality_score = parse_score(data['criticality_score'], integer=True)
+            except ScoreError as e:
+                return jsonify({'error': str(e)}), 400
 
         db.commit()
         db.refresh(q)
-        return jsonify({
-            'id': q.id,
-            'question': q.question,
-            'system_type': q.system_type
-        })
+        return jsonify(question_json(q))
 
 @app.route('/api/questions/<int:question_id>', methods=['DELETE'])
 @login_required
@@ -1440,6 +1999,96 @@ def api_checkpoint_interview(thread_id):
         return jsonify(checkpoint_interview(checkpoint, include_answers=True))
 
 
+# Connector families used to cluster target systems on the overview.
+CONNECTOR_CLUSTERS = [
+    {'key': 'ad', 'label': 'Active Directory / Azure', 'tag': 'AD', 'system_types': ['AD-Azure']},
+    {'key': 'sap', 'label': 'SAP', 'tag': 'SAP', 'system_types': ['SAP']},
+    {'key': 'db', 'label': 'Database', 'tag': 'DB', 'system_types': ['Target DB']},
+    {'key': 'ldap', 'label': 'LDAP', 'tag': 'LDAP', 'system_types': ['LDAP']},
+    {'key': 'generic', 'label': 'Generic', 'tag': 'GEN', 'system_types': ['Generic']},
+]
+CRITICALITY_THRESHOLD = 70
+
+
+def connector_cluster(system_type):
+    for cluster in CONNECTOR_CLUSTERS:
+        if system_type in cluster['system_types']:
+            return cluster['key']
+    return 'generic'
+
+
+def _average(values):
+    values = [v for v in values if v is not None]
+    return round(sum(values) / len(values), 1) if values else None
+
+
+def priority_key(item):
+    """Highest criticality first, unscored last; ties: least complete, then oldest."""
+    criticality = item['criticality_score']
+    completeness = item['completeness_score']
+    return (
+        criticality is None,
+        -(criticality or 0),
+        completeness if completeness is not None else 101,
+        item['created_at'] or '',
+        item['id'],
+    )
+
+
+@app.route('/api/target-systems/overview', methods=['GET'])
+@login_required
+def api_target_systems_overview():
+    with get_db() as db:
+        # The overview ranks by the criticality in force: confirmed, else suggested.
+        systems = []
+        for s in db.query(OnboardingSession).all():
+            scores = session_scores(s)
+            scores['criticality_score'] = scores.pop('effective_criticality')
+            systems.append({
+                'id': s.id,
+                'company': s.company,
+                'target_system': s.target_system,
+                'system_type': s.system_type,
+                'cluster': connector_cluster(s.system_type),
+                'created_at': s.created_at.isoformat() if s.created_at else None,
+                **scores,
+            })
+        checkpoints = db.query(OnboardingChatCheckpoint).all()
+        in_progress = [c for c in map(checkpoint_interview, checkpoints)
+                       if c['started'] and c['step'] != 'completed']
+
+    clusters = []
+    for cluster in CONNECTOR_CLUSTERS:
+        members = [s for s in systems if s['cluster'] == cluster['key']]
+        clusters.append({
+            'key': cluster['key'],
+            'label': cluster['label'],
+            'tag': cluster['tag'],
+            'systems': len(members),
+            'companies': len({s['company'] for s in members if s['company']}),
+            'in_progress': sum(1 for c in in_progress if connector_cluster(c['system_type']) == cluster['key']),
+            'critical': sum(1 for s in members if (s['criticality_score'] or 0) >= CRITICALITY_THRESHOLD),
+            'unscored': sum(1 for s in members if s['criticality_score'] is None),
+            'avg_criticality': _average([s['criticality_score'] for s in members]),
+            'avg_completeness': _average([s['completeness_score'] for s in members]),
+            'max_criticality': max((s['criticality_score'] for s in members if s['criticality_score'] is not None), default=None),
+        })
+    # Clusters with the most urgent work first; empty clusters last.
+    clusters.sort(key=lambda c: (c['systems'] == 0, -c['critical'], -(c['max_criticality'] or -1), -c['systems']))
+
+    return jsonify({
+        'threshold': CRITICALITY_THRESHOLD,
+        'totals': {
+            'systems': len(systems),
+            'critical': sum(c['critical'] for c in clusters),
+            'unscored': sum(c['unscored'] for c in clusters),
+            'in_progress': len(in_progress),
+        },
+        'clusters': clusters,
+        'priority': sorted(systems, key=priority_key),
+    })
+
+
 def interview_pagination():
     try:
         page = int(request.args.get('page', 1))
@@ -1491,6 +2140,7 @@ def api_get_sessions():
                 'target_system': s.target_system,
                 'system_type': s.system_type,
                 'created_at': s.created_at.isoformat() if s.created_at else None,
+                **session_scores(s),
                 'collected_data_original': collected_original or {},
                 'collected_data_english': collected_english or {}
             })
@@ -1523,12 +2173,125 @@ def api_get_session(session_id):
             'target_system': s.target_system,
             'system_type': s.system_type,
             'created_at': s.created_at.isoformat() if s.created_at else None,
+            **session_scores(s),
+            'answer_review': s.answer_review if isinstance(s.answer_review, dict) else None,
+            # Only in the detail view: who carried out the interview.
+            'owner': s.owner,
             'collected_data_original': collected_original or {},
             'collected_data_english': collected_english or {}
         })
 
-def _build_llm_prompt(session_obj):
-    """Build a strict, evidence-grounded LLM prompt from one interview session."""
+
+@app.route('/api/sessions/<int:session_id>', methods=['PATCH'])
+@login_required
+def api_update_session_scores(session_id):
+    """Admins assign the criticality of a completed interview."""
+    data = request.get_json(silent=True)
+    if not isinstance(data, dict) or 'criticality_score' not in data:
+        return jsonify({'error': 'criticality_score is required'}), 400
+    try:
+        criticality = parse_score(data['criticality_score'])
+    except ScoreError as e:
+        return jsonify({'error': str(e)}), 400
+    with get_db() as db:
+        s = db.get(OnboardingSession, session_id)
+        if not s:
+            return jsonify({'error': 'Session not found'}), 404
+        s.criticality_score = criticality
+        db.commit()
+        return jsonify({'id': s.id, **session_scores(s)})
+
+
+def _review_llm(system_prompt, user_message):
+    return _call_llm(user_message, system_message=system_prompt, json_mode=True)
+
+
+@app.route('/api/sessions/<int:session_id>/review', methods=['POST'])
+@login_required
+def api_review_session(session_id):
+    """(Re)run the answer review of a completed interview and refresh the suggested criticality.
+
+    The admin-confirmed criticality is left as it is.
+    """
+    with get_db() as db:
+        s = db.get(OnboardingSession, session_id)
+        if not s:
+            return jsonify({'error': 'Session not found'}), 404
+        original, english = s.collected_data_original, s.collected_data_english
+        if isinstance(original, str):
+            try:
+                original = json.loads(original)
+            except ValueError:
+                original = {}
+        if isinstance(english, str):
+            try:
+                english = json.loads(english)
+            except ValueError:
+                english = {}
+        answers = review_source(original, english)
+        if not answers:
+            return jsonify({'error': 'This interview has no answers to review'}), 400
+        try:
+            review = review_payload(review_answers(answers, _review_llm))
+        except ReviewError as e:
+            logger.warning("Answer review failed for session %s: %s", session_id, e)
+            return jsonify({'error': 'The answer review could not be completed: ' + str(e)}), 502
+        weights = {
+            (q or '').strip(): w for q, w in db.query(Question.question, Question.criticality_score)
+            .filter(Question.system_type == s.system_type)
+        }
+        s.answer_review = review
+        s.suggested_criticality = calculate_suggested_criticality(review['items'], weights)
+        db.commit()
+        return jsonify({'id': s.id, **session_scores(s), 'answer_review': review})
+
+SYSTEM_SCOPE_SECTIONS = """
+DOCUMENT SCOPE: SINGLE TARGET SYSTEM CHAPTER
+
+This text becomes one chapter of a document that covers several target systems of the same
+company. The shared introduction (Purpose, References, Definitions, Project Objectives,
+One Identity Manager overview and architecture, environment sizing) is written once elsewhere.
+Output ONLY these sections, in this order, using these exact headings:
+
+# Current State (As-Is)
+# Current Issues
+# Project Environments
+# Integration with Authoritative Sources
+# Integration with Target Systems
+## Target System Summary
+## Connector and Connection Configuration
+## Account Definition and Identity Linking
+## Attribute Mapping Logic
+## Access Rights / Entitlements
+## Synchronization and Provisioning
+# RBAC Model
+# Joiner, Mover and Leaver Processes
+"""
+
+STYLE_RULES = """
+WRITING AND FORMATTING RULES
+
+- Write in English, in a concise consultant style: short paragraphs, then lists or tables.
+- Use a markdown table whenever you list items with the same properties
+  (attributes and their rules, groups/roles and when they are assigned, environments, service accounts).
+- Use `backticks` only for identifiers that must be typed exactly: OU paths, DNs, group, role,
+  table, field and attribute names, account names, host names. Never for people, ordinary words,
+  numbers or descriptive values.
+- For a label with one value write a single line "- **Label:** value"; open a nested list only
+  when the label has two or more values. Nest at most two levels (two-space indentation).
+- Prefer a two-column table (Property | Value) for connector and configuration facts.
+- Never number headings.
+- Do not repeat the same fact in several sections: state it once where it belongs and refer to that section elsewhere.
+- Do not write sentences about the interview itself ("the interview does not provide ...");
+  simply mark the missing value as [TO BE DEFINED].
+"""
+
+
+def _build_llm_prompt(session_obj, scope="full"):
+    """Build a strict, evidence-grounded LLM prompt from one interview session.
+
+    scope="system" asks only for the target-system chapter used in the combined document.
+    """
     original = session_obj.collected_data_original
     english = session_obj.collected_data_english
 
@@ -1583,7 +2346,7 @@ Map them mainly to:
 - RBAC Model
 - Joiner, Mover and Leaver Processes
 """
-    if system_type == "ldap":
+    elif system_type == "LDAP":
         system_mapping = """
 SYSTEM-SPECIFIC MAPPING FOR LDAP:
 Use interview answers about LDAP domains, DN hierarchy, employee/external DNs, disabled-account DNs, group DNs, group descriptions, standard/default groups, synchronization scope, network/firewall constraints, sample employee/external accounts, DN and names conventions, account creation/modification/disabling, DN movement rules, exceptions, and custom scenarios.
@@ -1682,6 +2445,8 @@ SOLUTION DESIGN TEMPLATE / STRUCTURE TO FOLLOW
 SYSTEM-TYPE SPECIFIC MAPPING RULES
 
 {system_mapping}
+{STYLE_RULES}
+{SYSTEM_SCOPE_SECTIONS if scope == "system" else ""}
 
 MANDATORY ANALYSIS PROCESS
 
@@ -1802,7 +2567,7 @@ Do not output:
 
 The document must be professional, structured, and suitable for an enterprise IAM / IGA Solution Design.
 
-Use the same section order as the provided Solution Design template.
+Use the same section order as the provided Solution Design template{" restricted to the DOCUMENT SCOPE above" if scope == "system" else ""}.
 
 FINAL INTERNAL QUALITY CHECK BEFORE ANSWERING
 
@@ -1821,8 +2586,8 @@ If any interview answer is not represented, revise the document before finalizin
 """
     return prompt
 
-def _call_llm(prompt):
-    """Call Azure OpenAI API and return the generated markdown content."""
+def _call_llm(prompt, system_message=None, json_mode=False):
+    """Call Azure OpenAI API and return the generated text (Solution Design by default)."""
     if not AZURE_API_KEY:
         raise Exception("Missing AZURE_API_KEY environment variable. Set it in .env file.")
 
@@ -1831,7 +2596,7 @@ def _call_llm(prompt):
         "Content-Type": "application/json",
     }
 
-    system_message = (
+    system_message = system_message or (
         "You are an expert IAM Solution Architect. "
         "Generate professional Solution Design documents in markdown. "
         "You must ground every populated detail in the provided interview data. "
@@ -1846,8 +2611,10 @@ def _call_llm(prompt):
         ],
         "model": AZURE_LLM_MODEL,
     }
+    if json_mode:
+        payload["text"] = {"format": {"type": "json_object"}}
 
-    logger.info("Calling Azure LLM for Solution Design generation")
+    logger.info("Calling Azure LLM (%s)", "json" if json_mode else "text")
     response = requests.post(
         AZURE_LLM_URL,
         headers=headers,
@@ -1861,118 +2628,105 @@ def _call_llm(prompt):
     result = response.json()
     return result["output"][0]["content"][0]["text"]
 
-def _add_formatted_paragraph(doc, text):
-    """Add a paragraph with bold formatting support (**text**)."""
-    from docx.shared import Pt
-    from docx.oxml.ns import qn
+DOCX_MIMETYPE = 'application/vnd.openxmlformats-officedocument.wordprocessingml.document'
+COMMON_SECTIONS_MARKDOWN = """# Purpose of the Document
 
-    paragraph = doc.add_paragraph()
-    # Split by bold markers
-    parts = re.split(r'(\*\*.*?\*\*)', text)
-    for part in parts:
-        if part.startswith('**') and part.endswith('**'):
-            run = paragraph.add_run(part[2:-2])
-            run.bold = True
-        else:
-            paragraph.add_run(part)
-    return paragraph
+{company} has started a project to install and integrate a new IGA solution that manages the life cycle of users, organizations and access rights, together with the related internal processes, provisioning and synchronization of the main target systems, the RBAC model and SoD rules.
 
-def _add_content_to_doc(doc, content):
-    """Parse markdown-like LLM content and add to a python-docx Document."""
-    lines = content.split('\n')
-    i = 0
-    while i < len(lines):
-        line = lines[i]
-        stripped = line.strip()
+This document describes the solution adopted, both in terms of functionality and architecture, and then the integration approach chosen for each target system covered by the onboarding interviews. It is intended for readers with technical knowledge in the IT and UAM areas of {company}.
 
-        if not stripped:
-            doc.add_paragraph('')
-            i += 1
-            continue
+# References
 
-        # Headings
-        if stripped.startswith('#### '):
-            doc.add_heading(stripped[5:], level=4)
-            i += 1
-            continue
-        elif stripped.startswith('### '):
-            doc.add_heading(stripped[4:], level=3)
-            i += 1
-            continue
-        elif stripped.startswith('## '):
-            doc.add_heading(stripped[3:], level=2)
-            i += 1
-            continue
-        elif stripped.startswith('# '):
-            doc.add_heading(stripped[2:], level=1)
-            i += 1
-            continue
+| Document title | Description |
+|---|---|
+| {company} - IGA - Installation Manual | Installation manual of the system. |
+| {company} - IGA - Requirements Specifics | As-is context, functional and non-functional requirements, constraints and project deliverables. |
 
-        # Horizontal rule
-        if stripped in ('---', '***', '___'):
-            doc.add_paragraph('─' * 50)
-            i += 1
-            continue
+# Definitions, Abbreviations and Acronyms
 
-        # Table detection
-        if '|' in stripped and stripped.startswith('|') and stripped.endswith('|'):
-            # Collect all table rows
-            table_lines = []
-            while i < len(lines) and lines[i].strip().startswith('|') and lines[i].strip().endswith('|'):
-                table_lines.append(lines[i].strip())
-                i += 1
+| Term | Definition |
+|---|---|
+| AD | Active Directory |
+| Entra ID | Microsoft cloud identity platform (formerly Azure AD) |
+| DB | Database |
+| IGA | Identity Governance and Administration |
+| LDAP | Lightweight Directory Access Protocol |
+| RBAC / ABAC | Role-Based / Attribute-Based Access Control |
+| SoD | Segregation of Duties |
+| UAM | User Access Management |
 
-            # Filter out separator lines (|---|---|)
-            data_lines = [l for l in table_lines if not re.match(r'^\|[\s\-:|]+\|$', l)]
+# Solution Description
 
-            if data_lines:
-                # Parse cells
-                rows = []
-                for tl in data_lines:
-                    cells = [c.strip() for c in tl.split('|')[1:-1]]
-                    rows.append(cells)
+## One Identity Manager Overview
 
-                if rows:
-                    num_cols = max(len(r) for r in rows)
-                    table = doc.add_table(rows=len(rows), cols=num_cols)
-                    table.style = 'Table Grid'
+One Identity Manager is the IGA platform used to manage identities, organizations and access rights across the connected target systems. The capabilities relevant to this project are:
 
-                    for row_idx, row_data in enumerate(rows):
-                        for col_idx, cell_text in enumerate(row_data):
-                            if col_idx < num_cols:
-                                table.rows[row_idx].cells[col_idx].text = cell_text
+- life cycle of identities and organizational units;
+- access rights management, access requests and approval workflows;
+- rules and roles (RBAC / ABAC) and SoD rules;
+- target system management, provisioning and synchronization;
+- recertification of access rights;
+- auditing, reporting and monitoring.
 
-                    # Bold first row (header)
-                    if rows:
-                        for cell in table.rows[0].cells:
-                            for paragraph in cell.paragraphs:
-                                for run in paragraph.runs:
-                                    run.bold = True
+## One Identity Manager Architecture
 
-                    doc.add_paragraph('')
-            continue
+The standard architecture consists of the central repository (database), the web and application servers, one or more job servers that run provisioning and synchronization, the object layer that applies business logic, and the administrative clients. Sizing and placement of each component: [TO BE DEFINED].
+"""
 
-        # Numbered list
-        if re.match(r'^\d+\.\s', stripped):
-            text = re.sub(r'^\d+\.\s', '', stripped)
-            doc.add_paragraph(text, style='List Number')
-            i += 1
-            continue
 
-        # Bullet list
-        if stripped.startswith('- ') or stripped.startswith('* '):
-            text = stripped[2:]
-            doc.add_paragraph(text, style='List Bullet')
-            i += 1
-            continue
+def _session_answers(session_obj):
+    original, english = session_obj.collected_data_original, session_obj.collected_data_english
+    if isinstance(original, str):
+        try:
+            original = json.loads(original)
+        except ValueError:
+            original = {}
+    if isinstance(english, str):
+        try:
+            english = json.loads(english)
+        except ValueError:
+            english = {}
+    return review_source(original, english)
 
-        # Regular paragraph (with bold support)
-        if '**' in stripped:
-            _add_formatted_paragraph(doc, stripped)
-        else:
-            doc.add_paragraph(stripped)
 
-        i += 1
+def _review_items(session_obj):
+    review = session_obj.answer_review
+    return review.get('items') if isinstance(review, dict) else None
+
+
+def _send_docx(doc, filename, reports=()):
+    buffer = io.BytesIO()
+    doc.save(buffer)
+    buffer.seek(0)
+    response = send_file(buffer, as_attachment=True, download_name=filename, mimetype=DOCX_MIMETYPE)
+    facts = sum(r['facts'] for r in reports)
+    if reports:
+        found = sum(r['found'] for r in reports)
+        response.headers['X-Interview-Coverage'] = str(100.0 if not facts else round(found * 100 / facts, 1))
+        response.headers['X-Interview-Facts'] = f'{found}/{facts}'
+    return response
+
+
+def _repair_llm(system_prompt, user_message):
+    return _call_llm(user_message, system_message=system_prompt, json_mode=True)
+
+
+def _design_markdown(prompt, answers):
+    """Draft from the LLM, then add any interview fact the draft left out."""
+    draft = _call_llm(prompt)
+    before = design_coverage(answers, draft)
+    content, report = complete_design(draft, answers, _repair_llm)
+    logger.info("Solution design coverage: draft %s/%s, final %s/%s interview facts (%s%%)",
+                before['found'], before['facts'], report['found'], report['facts'], report['percent'])
+    if report['missing']:
+        logger.warning("Facts still missing after repair: %s",
+                       [f for r in report['missing'] for f in r['missing']])
+    return content, report
+
+
+def _safe_name(value, fallback):
+    return re.sub(r'[^a-zA-Z0-9]+', '_', value or fallback).strip('_') or fallback
+
 
 @app.route('/api/generate-solution-design/<int:session_id>', methods=['POST'])
 @login_required
@@ -1982,146 +2736,89 @@ def api_generate_solution_design(session_id):
             s = db.query(OnboardingSession).filter(OnboardingSession.id == session_id).first()
             if not s:
                 return jsonify({'error': 'Session not found'}), 404
-
+            if not _session_answers(s):
+                return jsonify({'error': 'This interview has no answers to design from'}), 400
             prompt = _build_llm_prompt(s)
-            content = _call_llm(prompt)
+            answers = _session_answers(s)
+            company, target, kind = s.company, s.target_system, s.system_type
+            interview_date = s.created_at.strftime('%d/%m/%Y') if s.created_at else None
+            review_items = _review_items(s)
 
-            # Generate Word document
-            doc = Document()
-
-            # Title page
-            title = doc.add_heading(f'{s.company or "Company"} - IGA - Solution Design', level=0)
-            doc.add_paragraph('')
-            doc.add_paragraph(f'Target System: {s.target_system or "N/A"}')
-            doc.add_paragraph(f'System Type: {s.system_type or "N/A"}')
-            doc.add_paragraph('')
-
-            # Version table
-            version_table = doc.add_table(rows=2, cols=4)
-            version_table.style = 'Table Grid'
-            headers = ['VERSION', 'CHANGES', 'AUTHOR', 'DATE']
-            for idx, header in enumerate(headers):
-                version_table.rows[0].cells[idx].text = header
-                for paragraph in version_table.rows[0].cells[idx].paragraphs:
-                    for run in paragraph.runs:
-                        run.bold = True
-            version_table.rows[1].cells[0].text = '1.0'
-            version_table.rows[1].cells[1].text = 'First draft of the document'
-            version_table.rows[1].cells[2].text = '[TO BE DEFINED]'
-            version_table.rows[1].cells[3].text = datetime.now().strftime("%d/%m/%Y")
-
-            doc.add_page_break()
-
-            # Add LLM-generated content
-            _add_content_to_doc(doc, content)
-
-            # Save to buffer
-            buffer = io.BytesIO()
-            doc.save(buffer)
-            buffer.seek(0)
-
-            # Generate filename
-            company_clean = re.sub(r'[^a-zA-Z0-9]', '_', s.company or 'unknown')
-            target_clean = re.sub(r'[^a-zA-Z0-9]', '_', s.target_system or 'system')
-            filename = f"{company_clean}_IGA_Solution_Design_{target_clean}.docx"
-
-            return send_file(
-                buffer,
-                as_attachment=True,
-                download_name=filename,
-                mimetype='application/vnd.openxmlformats-officedocument.wordprocessingml.document'
-            )
+        content, report = _design_markdown(prompt, answers)
+        title = f'{company or "Company"} - IGA - Solution Design'
+        doc = sd_docx.new_document(title, target or 'Target system', [
+            ('Company', company), ('Target system', target), ('System type', kind),
+            ('Source', f'Onboarding interview of {interview_date}' if interview_date else 'Onboarding interview'),
+        ])
+        sd_docx.add_markdown(doc, content)
+        sd_docx.add_open_points(doc, review_items, heading_level=1)
+        sd_docx.add_interview_record(doc, answers, 'Appendix: Onboarding Interview Record', heading_level=1)
+        filename = f"{_safe_name(company, 'company')}_IGA_Solution_Design_{_safe_name(target, 'system')}.docx"
+        return _send_docx(doc, filename, [report])
 
     except requests.exceptions.RequestException as e:
+        logger.warning("Solution design LLM error for session %s: %s", session_id, e)
         return jsonify({'error': f'LLM service error: {str(e)}'}), 502
     except Exception as e:
+        logger.exception("Solution design generation failed for session %s", session_id)
         return jsonify({'error': str(e)}), 500
+
 
 @app.route('/api/generate-all-solution-designs', methods=['POST'])
 @login_required
 def api_generate_all_solution_designs():
     try:
-        data = request.get_json()
+        data = request.get_json(silent=True)
         if not data or not data.get('company'):
             return jsonify({'error': 'company is required'}), 400
-
         company = data['company']
 
         with get_db() as db:
             sessions = db.query(OnboardingSession).filter(
                 OnboardingSession.company == company
-            ).order_by(OnboardingSession.created_at.desc()).all()
-
+            ).order_by(OnboardingSession.system_type, OnboardingSession.target_system).all()
             if not sessions:
                 return jsonify({'error': 'No sessions found for this company'}), 404
+            systems = [{
+                'target': s.target_system, 'kind': s.system_type,
+                'prompt': _build_llm_prompt(s, scope='system'),
+                'answers': _session_answers(s),
+                'review': _review_items(s),
+            } for s in sessions if _session_answers(s)]
+        if not systems:
+            return jsonify({'error': 'No interview of this company has answers to design from'}), 400
 
-            # Generate combined Word document
-            doc = Document()
+        # One LLM call per target system, run side by side.
+        with ThreadPoolExecutor(max_workers=min(4, len(systems))) as pool:
+            results = list(pool.map(lambda item: _design_markdown(item['prompt'], item['answers']), systems))
 
-            # Title page
-            doc.add_heading(f'{company} - IGA - Solution Design', level=0)
-            doc.add_paragraph('')
-            doc.add_paragraph(f'Generated: {datetime.now().strftime("%Y-%m-%d %H:%M:%S")}')
-            doc.add_paragraph(f'Total Target Systems: {len(sessions)}')
-            doc.add_paragraph('')
-
-            # Version table
-            version_table = doc.add_table(rows=2, cols=4)
-            version_table.style = 'Table Grid'
-            headers = ['VERSION', 'CHANGES', 'AUTHOR', 'DATE']
-            for idx, header in enumerate(headers):
-                version_table.rows[0].cells[idx].text = header
-                for paragraph in version_table.rows[0].cells[idx].paragraphs:
-                    for run in paragraph.runs:
-                        run.bold = True
-            version_table.rows[1].cells[0].text = '1.0'
-            version_table.rows[1].cells[1].text = 'First draft of the document'
-            version_table.rows[1].cells[2].text = '[TO BE DEFINED]'
-            version_table.rows[1].cells[3].text = datetime.now().strftime("%d/%m/%Y")
-
-            # Table of contents placeholder
+        title = f'{company} - IGA - Solution Design'
+        doc = sd_docx.new_document(title, 'All target systems', [
+            ('Company', company),
+            ('Target systems', '; '.join(f"{x['target'] or 'N/A'} ({x['kind'] or 'N/A'})" for x in systems)),
+            ('Source', f'{len(systems)} onboarding interviews'),
+        ])
+        sd_docx.add_markdown(doc, COMMON_SECTIONS_MARKDOWN.format(company=company))
+        doc.add_heading('Integration of the Target Systems', level=1)
+        for item, (content, _) in zip(systems, results):
             doc.add_page_break()
-            doc.add_heading('Table of Contents', level=1)
-            for idx, s in enumerate(sessions):
-                doc.add_paragraph(
-                    f'{idx + 1}. {s.target_system or "N/A"} ({s.system_type or "N/A"})',
-                    style='List Number'
-                )
+            doc.add_heading(f"{item['target'] or 'N/A'} ({item['kind'] or 'N/A'})", level=1)
+            sd_docx.add_markdown(doc, content, heading_offset=1)
+            sd_docx.add_open_points(doc, item['review'], heading_level=2)
+        doc.add_page_break()
+        doc.add_heading('Appendix: Onboarding Interview Records', level=1)
+        for item in systems:
+            sd_docx.add_interview_record(doc, item['answers'], f"{item['target'] or 'N/A'} ({item['kind'] or 'N/A'})",
+                                         heading_level=2, page_break=False)
 
-            # Generate content for each session
-            for idx, s in enumerate(sessions):
-                doc.add_page_break()
-                doc.add_heading(
-                    f'{s.target_system or "N/A"} ({s.system_type or "N/A"})',
-                    level=1
-                )
-                doc.add_paragraph(f'Target System: {s.target_system or "N/A"}')
-                doc.add_paragraph(f'System Type: {s.system_type or "N/A"}')
-                doc.add_paragraph('')
-
-                prompt = _build_llm_prompt(s)
-                content = _call_llm(prompt)
-                _add_content_to_doc(doc, content)
-
-            # Save to buffer
-            buffer = io.BytesIO()
-            doc.save(buffer)
-            buffer.seek(0)
-
-            # Generate filename
-            company_clean = re.sub(r'[^a-zA-Z0-9]', '_', company)
-            filename = f"{company_clean}_IGA_Solution_Design_All_Systems.docx"
-
-            return send_file(
-                buffer,
-                as_attachment=True,
-                download_name=filename,
-                mimetype='application/vnd.openxmlformats-officedocument.wordprocessingml.document'
-            )
+        return _send_docx(doc, f"{_safe_name(company, 'company')}_IGA_Solution_Design_All_Systems.docx",
+                          [report for _, report in results])
 
     except requests.exceptions.RequestException as e:
+        logger.warning("Solution design LLM error for company %s: %s", data.get('company') if data else None, e)
         return jsonify({'error': f'LLM service error: {str(e)}'}), 502
     except Exception as e:
+        logger.exception("Combined solution design generation failed")
         return jsonify({'error': str(e)}), 500
 
 @app.errorhandler(404)

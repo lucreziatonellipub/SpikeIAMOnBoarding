@@ -13,6 +13,9 @@ from dotenv import load_dotenv
 from database import get_db
 from models import Question, OnboardingSession, OnboardingChatCheckpoint
 from database import engine, SessionLocal
+from schema import try_ensure_schema
+from answer_review import ReviewError, review_answers, review_payload, review_source
+from scoring import calculate_completeness_score, calculate_suggested_criticality
 from openpyxl.styles import Font, PatternFill, Alignment, Border, Side
 from openpyxl.utils import get_column_letter
 
@@ -33,6 +36,8 @@ from sidebar_progress import (
 
 load_dotenv()
 install_sidebar_progress()
+# Adds missing tables/columns so `git pull` + restart is enough; never blocks startup.
+try_ensure_schema(engine)
 
 @cl.data_layer
 def get_chainlit_data_layer():
@@ -119,6 +124,7 @@ def step_name(key: str) -> str:
         "identifying_target": ("Identificazione tipo Target System", "Identifying Target System Type"),
         "validation_excel": ("Validazione risposte Excel", "Excel answers validation"),
         "translate_save": ("Elaborazione e traduzione dati", "Data processing & translation"),
+        "answer_review": ("Revisione delle risposte", "Answer review"),
         "question_selection": ("Selezione domanda contestuale", "Contextual Question Selection"),
         "document_context": ("Analisi contesto documento", "Document context analysis"),
         "document_answers": ("Analisi risposte documento", "Document answers analysis"),
@@ -164,6 +170,12 @@ def calculate_questionnaire_progress(questions, answers):
 
     progress = max(0, min(100, int(progress)))
     return progress, valid_answers, total_questions
+
+
+def load_question_weights(db, system_type):
+    """Map question text -> criticality_score for the given system type."""
+    rows = db.query(Question.question, Question.criticality_score).where(Question.system_type == system_type)
+    return {question: score for question, score in rows}
 
 
 def synchronize_state_progress(state):
@@ -1643,6 +1655,19 @@ Respond ONLY and EXCLUSIVELY with the valid translated JSON object. No markdown,
                 print(f"Errore durante la traduzione: {e}")
                 translated_answers = {"error": "Traduzione fallita", "raw_response": translation_response}
 
+        # Revisione automatica delle risposte: propone la criticità dell'intervista
+        # (quanto serve ricontattare il target system owner). Se fallisce, l'intervista
+        # si salva comunque e la revisione si può rifare dalla dashboard.
+        answer_review = None
+        async with cl.Step(name=step_name("answer_review")):
+            try:
+                answer_review = review_payload(await cl.make_async(review_answers)(
+                    review_source(answers, translated_answers),
+                    lambda system, user: call_azure_llm(user_message=user, system_prompt=system, json_mode=True),
+                ))
+            except ReviewError as e:
+                LOGGER.warning("ANSWER_REVIEW_FAILED reason=%s", e)
+
         company_name = cl.user_session.get("company")
         target_system_name = cl.user_session.get("system")
         system_type_name = cl.user_session.get("system_type")
@@ -1653,12 +1678,28 @@ Respond ONLY and EXCLUSIVELY with the valid translated JSON object. No markdown,
         db_saved_successfully = False
         try:
             with get_db() as db:
+                # Completezza pesata sulla criticità delle domande; la criticità
+                # dell'intervista qui è solo proposta, gli admin la confermano dalla dashboard.
+                thread_id, owner = session_identity()
+                question_weights = load_question_weights(db, system_type_name)
+                completeness_score = calculate_completeness_score(
+                    questions, answers, question_weights,
+                )
+                suggested_criticality = calculate_suggested_criticality(
+                    (answer_review or {}).get("items"),
+                    {(q or "").strip(): w for q, w in question_weights.items()},
+                )
                 nuova_sessione = OnboardingSession(
                     company=company_name,
                     target_system=target_system_name,
                     system_type=system_type_name,
                     collected_data_original=answers, #answers_to_save,
-                    collected_data_english=translated_answers #translated_answers_to_save
+                    collected_data_english=translated_answers, #translated_answers_to_save
+                    completeness_score=completeness_score,
+                    suggested_criticality=suggested_criticality,
+                    answer_review=answer_review,
+                    thread_id=thread_id,
+                    owner=owner,
                 )
                 db.add(nuova_sessione)
 
