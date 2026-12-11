@@ -1,0 +1,1447 @@
+{
+  "description": "Demo onboarding interviews (fictitious data). Import: python seed_demo_interviews.py",
+  "interviews": [
+    {
+      "company": "Banca Adriatica",
+      "target_system": "Active Directory corporate + Entra ID",
+      "system_type": "AD-Azure",
+      "collected_data_original": {
+        "How many Active Directory domains are in scope, and what are their names?": "Due domini: bancaadriatica.local e ext.bancaadriatica.local, in trust bidirezionale.",
+        "How is the OU hierarchy currently structured in Active Directory (e.g., by country, organization, function)?": "Primo livello per paese (IT, SI, HR), secondo livello per funzione (Sede, Filiali, IT). Dentro ogni funzione ci sono OU=Users, OU=Groups e OU=Disabled dove spostiamo gli account cessati.",
+        "Are there standard groups that must be automatically assigned to specific user classes (e.g., by organization, country, role)?": "Sì. Tutti i dipendenti ricevono GG_ALL_Employees e GG_VPN_Users; chi lavora in filiale riceve anche GG_Filiali_<codice filiale>; gli esterni ricevono solo GG_EXT_Base. I gruppi per paese (GG_IT_All, GG_SI_All, GG_HR_All) si assegnano in base al campo country dell'HR.",
+        "What is the approximate number of users to be managed per country?": "Circa 2.400 utenti in Italia, 350 in Slovenia e 180 in Croazia, più un centinaio di consulenti esterni nel dominio ext.",
+        "Are Office 365 licenses assigned via group membership in Active Directory or Azure AD?": "Tramite group-based licensing in Entra ID: i gruppi GG_LIC_E3 e GG_LIC_F3 nascono in AD on-prem e vengono sincronizzati con Entra Connect ogni 30 minuti; la licenza è assegnata a livello cloud sul gruppo."
+      },
+      "collected_data_english": {
+        "How many Active Directory domains are in scope, and what are their names?": "Two domains: bancaadriatica.local and ext.bancaadriatica.local, in a two-way trust.",
+        "How is the OU hierarchy currently structured in Active Directory (e.g., by country, organization, function)?": "First level by country (IT, SI, HR), second level by function (Head Office, Branches, IT). Within each function there are OU=Users, OU=Groups, and OU=Disabled, where terminated accounts are moved.",
+        "Are there standard groups that must be automatically assigned to specific user classes (e.g., by organization, country, role)?": "Yes. All employees receive GG_ALL_Employees and GG_VPN_Users; branch staff also receive GG_Filiali_<branch code>; external users receive only GG_EXT_Base. Country groups (GG_IT_All, GG_SI_All, GG_HR_All) are assigned based on the HR country field.",
+        "What is the approximate number of users to be managed per country?": "Approximately 2,400 users in Italy, 350 in Slovenia, and 180 in Croatia, plus about one hundred external consultants in the ext domain.",
+        "Are Office 365 licenses assigned via group membership in Active Directory or Azure AD?": "Via group-based licensing in Entra ID: the GG_LIC_E3 and GG_LIC_F3 groups are created in on-prem AD and synchronized to Entra Connect every 30 minutes; the license is assigned in the cloud at the group level."
+      },
+      "completeness_score": 100.0,
+      "criticality_score": null,
+      "suggested_criticality": 0.0,
+      "answer_review": {
+        "reviewed_at": "2026-12-02T14:41:35+00:00",
+        "items": [
+          {
+            "question": "How many Active Directory domains are in scope, and what are their names?",
+            "answer": "Two domains: bancaadriatica.local and ext.bancaadriatica.local, in a two-way trust.",
+            "status": "clear",
+            "reason": "",
+            "follow_up": "",
+            "asked": [
+              "how many Active Directory domains are in scope",
+              "their names"
+            ],
+            "missing": [],
+            "evidence": ""
+          },
+          {
+            "question": "How is the OU hierarchy currently structured in Active Directory (e.g., by country, organization, function)?",
+            "answer": "First level by country (IT, SI, HR), second level by function (Head Office, Branches, IT). Within each function there are OU=Users, OU=Groups, and OU=Disabled, where terminated accounts are moved.",
+            "status": "clear",
+            "reason": "",
+            "follow_up": "",
+            "asked": [
+              "how is the OU hierarchy currently structured in Active Directory"
+            ],
+            "missing": [],
+            "evidence": ""
+          },
+          {
+            "question": "Are there standard groups that must be automatically assigned to specific user classes (e.g., by organization, country, role)?",
+            "answer": "Yes. All employees receive GG_ALL_Employees and GG_VPN_Users; branch staff also receive GG_Filiali_<branch code>; external users receive only GG_EXT_Base. Country groups (GG_IT_All, GG_SI_All, GG_HR_All) are assigned based on the HR country field.",
+            "status": "clear",
+            "reason": "",
+            "follow_up": "",
+            "asked": [
+              "Are there standard groups that must be automatically assigned to specific user classes"
+            ],
+            "missing": [],
+            "evidence": ""
+          },
+          {
+            "question": "What is the approximate number of users to be managed per country?",
+            "answer": "Approximately 2,400 users in Italy, 350 in Slovenia, and 180 in Croatia, plus about one hundred external consultants in the ext domain.",
+            "status": "clear",
+            "reason": "",
+            "follow_up": "",
+            "asked": [
+              "What is the approximate number of users to be managed per country"
+            ],
+            "missing": [],
+            "evidence": ""
+          },
+          {
+            "question": "Are Office 365 licenses assigned via group membership in Active Directory or Azure AD?",
+            "answer": "Via group-based licensing in Entra ID: the GG_LIC_E3 and GG_LIC_F3 groups are created in on-prem AD and synchronized to Entra Connect every 30 minutes; the license is assigned in the cloud at the group level.",
+            "status": "clear",
+            "reason": "",
+            "follow_up": "",
+            "asked": [
+              "Are Office 365 licenses assigned via group membership in Active Directory or Azure AD"
+            ],
+            "missing": [],
+            "evidence": ""
+          }
+        ]
+      },
+      "created_at": "2026-12-02T13:47:11",
+      "design_generated_at": "2026-12-11T16:35:39"
+    },
+    {
+      "company": "Cantieri Tirreno",
+      "target_system": "Active Directory di gruppo",
+      "system_type": "AD-Azure",
+      "collected_data_original": {
+        "How many Active Directory domains are in scope, and what are their names?": "Corp.example.test (NetBIOS CORP); ext.example.test (NetBIOS EXT)",
+        "Which environments are available for Active Directory (e.g., PROD only, or also DEV/TEST/UAT)?": "PROD, UAT e DEV",
+        "Where is Active Directory located in the network, and which firewall rules or network constraints are relevant for the IGA integration?": "I domain controller PROD sono nei data center UE fittizi DC-MIL e DC-FRA, in segmenti server protetti. L’integrazione parte da due integration host dedicati nella Integration Zone. Non esiste accesso diretto da Internet. È obbligatorio LDAPS TCP 636 con TLS 1.2+ e certificati interni; GC sicuro TCP 3269 solo se necessario. Kerberos 88, DNS 53, SMB 445, RPC 135 + 49152–65535, WinRM 5986 e NTP 123 sono ammessi solo secondo la matrice e la necessità concordata. Le regole sono allow-list source/destination; vietati LDAP semplice 389 e regole any-any.",
+        "What is the current process for account creation, modification, and disabling in Active Directory?": "Le richieste provengono da HR o ticketing, vengono approvate dal manager/application owner e sono eseguite manualmente dal Service Desk tramite console e script controllati. Le modifiche seguono eventi HR o ticket autorizzati. Le cessazioni urgenti sono disabilitate immediatamente; quelle pianificate sono elaborate giornalmente. Il processo include rimozione gruppi non essenziali, spostamento in OU Disabled, revoca sessioni cloud e retention di 90 giorni prima della cancellazione. Ticket, audit AD, log script e log cloud costituiscono l’evidenza.",
+        "Can we perform a deep dive on a sample employee account to review all relevant attributes and their values?": "Giulia Bianchi, employeeID E104582, sAMAccountName gbianchi, UPN giulia.bianchi@example.test, dominio CORP, OU IT/Users/Employees, manager fittizio, attributi organizzativi, mail/proxyAddresses, stato account, timestamp, gruppi, fonte HR e source anchor.",
+        "Can we perform a deep dive on a sample external account to review all relevant attributes and their values?": "Omar Conti, externalID X-77821, sponsor interno fittizio, Vendor Demo S.r.l., periodo 01/03/2026–31/12/2026, sAMAccountName x-oconti, UPN omar.conti.ext@example.test, dominio EXT, OU EMEA/IT/Users/External, employeeType Contractor, mail esterna sintetica, accountExpires, gruppi limitati, extensionAttribute1=External ed extensionAttribute2 con ID sponsor.",
+        "What is the current OU hierarchy structure in Active Directory, and how is it organized (e.g., by country, organization, function)?": "CORP è organizzato prima per paese (IT, DE, FR), quindi per Users, Computers, Groups e Service Accounts; Users contiene Employees, Privileged e Disabled. EXT è organizzato per regione (EMEA, AMER, APAC), poi paese e Users/External/Disabled. Le OU Tier0/Domain Controllers e Sync sono tecniche, protette e fuori dal provisioning ordinario.",
+        "Are there dedicated OUs for employees and separate OUs for external users?": "Sì. I dipendenti usano OU Employees nel dominio CORP; gli esterni usano OU External nel dominio EXT. Le popolazioni sono quindi separate sia mediante OU dedicate sia mediante domini distinti.",
+        "Are there dedicated OUs for different countries or geographic regions?": "Sì. CORP dispone di OU per paese; EXT dispone di OU per regione e poi paese.",
+        "What is the approximate number of groups defined, and are meaningful descriptions available for these groups?": "4.800 gruppi in CORP, 1.100 in EXT, 5.900 totali; solo una parte è gestibile dall’integrazione.",
+        "What is the current Azure AD Connect synchronization schedule (frequency, timing)?": "Delta reconciliation ogni 15 minuti; full reconciliation notturna.",
+        "Are there any customizations or particular/critical scenarios in Active Directory or Azure AD that we should be aware of for the IGA integration?": "Ambiguità tra nome AD-Azure, domini AD DS e tenant cloud; ritardo tra AD DS ed Entra ID; revoca cloud non immediata; OU errata per paese/regione; gestione manuale residua non tracciata; uso di porte RPC/SMB non necessario; cancellazione prematura durante retention/legal hold.",
+        "How is the OU hierarchy currently structured in Active Directory (e.g., by country, organization, function)?": "CORP è organizzato prima per paese (IT, DE, FR), quindi per Users, Computers, Groups e Service Accounts; Users contiene Employees, Privileged e Disabled. EXT è organizzato per regione (EMEA, AMER, APAC), poi paese e Users/External/Disabled.",
+        "Which rules are currently applied to determine in which OU a new account must be created?": "Dipendenti: il paese è determinato da legal entity e work location; se i due dati non sono coerenti, non si crea automaticamente e si instrada a HR/AD Operations. Esterni: regione e paese sono determinati dal paese del fornitore e dall’assignment approvato; se manca il paese assignment, si usa il paese del fornitore solo previa conferma sponsor.",
+        "Which rules govern the provisioning of individual attributes (both basic and any other mandatory attributes) for user accounts?": "Attributi documentati per il dipendente: employeeID, sAMAccountName, userPrincipalName, domain, distinguishedName/OU, manager, department, company, c/countryCode, employeeType, displayName, givenName, sn, accountEnabled, userAccountControl; mail, proxyAddresses, accountExpires, whenCreated, lastLogonTimestamp, memberOf, sourceSystem e msDS-ConsistencyGuid sono presenti con varie autorità sorgente e modificabilità. Per l’esterno: externalID, sAMAccountName, userPrincipalName, domain, distinguishedName/OU, sponsor, company, startDate, endDate, employeeType, mail, displayName, givenName, sn, accountExpires, userAccountControl, memberOf, extensionAttribute1, extensionAttribute2, sourceSystem e msDS-ConsistencyGuid.",
+        "Under which conditions are user accounts moved between OUs, and how is this process managed?": "Gli spostamenti tra OU sono eseguiti solo se coerenti con policy, GPO e deleghe della destinazione. Gli spostamenti tra categorie o domini richiedono un processo controllato, analisi degli impatti e non sono semplici move LDAP.",
+        "Are there any exceptions or non‑standard scenarios that should be considered to avoid issues or surprises during the IGA integration?": "Ambiguità tra nome AD-Azure, domini AD DS e tenant cloud; ritardo tra AD DS ed Entra ID; revoca cloud non immediata; OU errata per paese/regione; gestione manuale residua non tracciata; uso di porte RPC/SMB non necessario; cancellazione prematura durante retention/legal hold.",
+        "Which attributes are included in the synchronization scope between Active Directory and Azure AD?": "La sincronizzazione tra Active Directory e Microsoft Entra ID include: userPrincipalName, sAMAccountName, msDS-ConsistencyGuid, givenName, sn, displayName, employeeID, employeeType, department, company, manager, countryCode, mail, proxyAddresses, stato account (abilitazione/disabilitazione), appartenenza ai gruppi di sicurezza autorizzati, extensionAttribute1 ed extensionAttribute2. La sincronizzazione è prevalentemente unidirezionale da AD on-premises verso Entra ID tramite Microsoft Entra Connect Sync.",
+        "How are user accounts managed with respect to the value of the “company” attribute (e.g., OU placement, group membership, licenses)?": "L’attributo company identifica la società di appartenenza e influenza il provisioning: contribuisce al posizionamento nell’OU insieme a paese e workLocation, può determinare l’appartenenza a gruppi aziendali specifici insieme a ruolo e dipartimento, e può influenzare l’assegnazione delle licenze Microsoft 365 tramite gruppi dedicati. Una variazione di company attiva la rivalutazione di OU, gruppi e licenze.",
+        "Is there a dedicated OU (or set of OUs) for groups, and how is it structured?": "OU=Groups,OU=IT,DC=corp,DC=example,DC=test, con strutture equivalenti per DE e FR.",
+        "Are Office 365 licenses assigned via group membership in Active Directory or Azure AD?": "Le licenze Office 365 vengono assegnate tramite gruppi Active Directory on-premises, sincronizzati con Entra ID, dove avviene l’effettiva attribuzione delle licenze tramite Group-Based Licensing.",
+        "How are Office 365 licenses currently assigned and managed (e.g., via group membership, direct assignment, other rules)?": "Le licenze Office 365 vengono assegnate tramite gruppi Active Directory on-premises, sincronizzati con Entra ID, dove avviene l’effettiva attribuzione delle licenze tramite Group-Based Licensing.",
+        "Which groups must be assigned by default based on specific rules (e.g., country, organization, role, contract type)?": "L’assegnazione automatica prevede: dipendenti `GG-CORP-AllEmployees`; dipartimento/ruolo gruppi specifici come `GG-IT-DigitalPlatforms`; esterni gruppi limitati come `GG-EXT-PortalDemo` previa approvazione; licenze gruppi dedicati come `LIC-M365-E3` secondo il profilo utente. I gruppi sono esempi documentati e le regole di assegnazione automatica sono da formalizzare.",
+        "Are there standard groups that must be automatically assigned to specific user classes (e.g., by organization, country, role)?": "I gruppi standard previsti sono: `GG-CORP-AllEmployees`, `GG-IT-DigitalPlatforms`, `GG-EXT-PortalDemo`, `GG-EXT-VPN-Limited`, `LIC-M365-E3`. L’assegnazione dipende da tipologia utente, organizzazione, Paese e ruolo. I gruppi sono documentati, mentre le regole automatiche di assegnazione sono ancora da formalizzare.",
+        "How many managed applications are in scope, and is there an attribute available to identify the application associated with each group or entitlement?": "Il numero di managed applications non è specificato nel documento. Per identificare l’applicazione associata a ciascun gruppo o entitlement, proponiamo un attributo custom `applicationID`, contenente un identificativo univoco. Il mapping gruppo–applicazione e il numero effettivo di applicazioni in scope sono ancora da formalizzare.",
+        "What is the approximate number of users to be managed per country?": "Il sistema gestisce circa 21.700 utenti attivi complessivi. Distribuzione indicativa per Paese, ipotizzata per lo scenario: Italia 10.500 utenti, Germania 5.200 utenti, Francia 3.500 utenti, altri Paesi (EMEA, AMER, APAC) 2.500 utenti. Il totale è documentato, mentre la distribuzione geografica è una stima fittizia da validare.",
+        "What is the current structure and naming convention used for SAMAccountName and UPN?": "La convenzione di naming prevede: sAMAccountName dipendenti = iniziale del nome + cognome normalizzato (es. `gbianchi`); sAMAccountName esterni = prefisso `x-` + iniziale del nome + cognome (es. `x-oconti`); UPN dipendenti = `nome.cognome@example.test`; UPN esterni = `nome.cognome.ext@example.test`. Il sAMAccountName ha un limite di 20 caratteri; le collisioni vengono gestite con suffissi numerici; i caratteri speciali vengono normalizzati. Entrambi gli identificativi sono preferibilmente immutabili dopo la creazione.",
+        "Is there a dedicated OU (or set of OUs) for disabled accounts, and how is it used?": "Sì, sono previste OU Disabled dedicate in entrambi i domini:\n- CORP: `OU=Disabled,OU=Users,OU=IT,DC=corp,DC=example,DC=test`.\n- EXT: `OU=Disabled,OU=Users,OU=IT,OU=EMEA,DC=ext,DC=example,DC=test`.\nAlla cessazione, l’account viene disabilitato, i gruppi non essenziali rimossi e l’utenza spostata nell’OU Disabled del dominio di appartenenza."
+      },
+      "collected_data_english": {
+        "How many Active Directory domains are in scope, and what are their names?": "Corp.example.test (NetBIOS CORP); ext.example.test (NetBIOS EXT)",
+        "Which environments are available for Active Directory (e.g., PROD only, or also DEV/TEST/UAT)?": "PROD, UAT and DEV",
+        "Where is Active Directory located in the network, and which firewall rules or network constraints are relevant for the IGA integration?": "The production domain controllers are located in the fictional EU data centers DC-MIL and DC-FRA, within protected server segments. The integration originates from two dedicated integration hosts in the Integration Zone. There is no direct Internet access. LDAPS TCP 636 with TLS 1.2+ and internal certificates is mandatory; secure GC TCP 3269 only if needed. Kerberos 88, DNS 53, SMB 445, RPC 135 + 49152–65535, WinRM 5986, and NTP 123 are allowed only according to the agreed matrix and business need. The rules are source/destination allow-lists; simple LDAP 389 and any-any rules are prohibited.",
+        "What is the current process for account creation, modification, and disabling in Active Directory?": "Requests originate from HR or ticketing, are approved by the manager/application owner, and are executed manually by the Service Desk using the console and controlled scripts. Changes follow HR events or authorized tickets. Urgent terminations are disabled immediately; planned terminations are processed daily. The process includes removal of non-essential groups, moving the account to the Disabled OU, revocation of cloud sessions, and a 90-day retention period before deletion. Tickets, AD audit logs, script logs, and cloud logs constitute the evidence.",
+        "Can we perform a deep dive on a sample employee account to review all relevant attributes and their values?": "Giulia Bianchi, employeeID E104582, sAMAccountName gbianchi, UPN giulia.bianchi@example.test, domain CORP, OU IT/Users/Employees, fictional manager, organizational attributes, mail/proxyAddresses, account status, timestamps, groups, HR source, and source anchor.",
+        "Can we perform a deep dive on a sample external account to review all relevant attributes and their values?": "Omar Conti, externalID X-77821, fictional internal sponsor, Vendor Demo S.r.l., period 01/03/2026–31/12/2026, sAMAccountName x-oconti, UPN omar.conti.ext@example.test, domain EXT, OU EMEA/IT/Users/External, employeeType Contractor, synthetic external mail, accountExpires, limited groups, extensionAttribute1=External and extensionAttribute2 with sponsor ID.",
+        "What is the current OU hierarchy structure in Active Directory, and how is it organized (e.g., by country, organization, function)?": "CORP is organized first by country (IT, DE, FR), then by Users, Computers, Groups, and Service Accounts; Users contains Employees, Privileged, and Disabled. EXT is organized by region (EMEA, AMER, APAC), then by country and Users/External/Disabled. The Tier0/Domain Controllers and Sync OUs are technical, protected, and outside ordinary provisioning.",
+        "Are there dedicated OUs for employees and separate OUs for external users?": "Yes. Employees use the Employees OU in the CORP domain; external users use the External OU in the EXT domain. The populations are therefore separated both by dedicated OUs and by distinct domains.",
+        "Are there dedicated OUs for different countries or geographic regions?": "Yes. CORP has OUs by country; EXT has OUs by region and then by country.",
+        "What is the approximate number of groups defined, and are meaningful descriptions available for these groups?": "4,800 groups in CORP, 1,100 in EXT, 5,900 total; only a portion is manageable through the integration.",
+        "What is the current Azure AD Connect synchronization schedule (frequency, timing)?": "Delta reconciliation every 15 minutes; full reconciliation overnight.",
+        "Are there any customizations or particular/critical scenarios in Active Directory or Azure AD that we should be aware of for the IGA integration?": "Ambiguity between AD-Azure naming, AD DS domains, and the cloud tenant; delay between AD DS and Entra ID; cloud revocation is not immediate; incorrect country/region OU; residual manual management not tracked; use of RPC/SMB ports not required; premature deletion during retention/legal hold.",
+        "How is the OU hierarchy currently structured in Active Directory (e.g., by country, organization, function)?": "CORP is organized first by country (IT, DE, FR), then by Users, Computers, Groups, and Service Accounts; Users contains Employees, Privileged, and Disabled. EXT is organized by region (EMEA, AMER, APAC), then by country and Users/External/Disabled.",
+        "Which rules are currently applied to determine in which OU a new account must be created?": "Employees: the country is determined by legal entity and work location; if the two data points are inconsistent, the account is not created automatically and is routed to HR/AD Operations. External users: region and country are determined by the supplier’s country and the approved assignment; if the assignment country is missing, the supplier’s country is used only after sponsor confirmation.",
+        "Which rules govern the provisioning of individual attributes (both basic and any other mandatory attributes) for user accounts?": "Documented attributes for employees: employeeID, sAMAccountName, userPrincipalName, domain, distinguishedName/OU, manager, department, company, c/countryCode, employeeType, displayName, givenName, sn, accountEnabled, userAccountControl; mail, proxyAddresses, accountExpires, whenCreated, lastLogonTimestamp, memberOf, sourceSystem, and msDS-ConsistencyGuid are present with varying source-of-authority and editability. For external users: externalID, sAMAccountName, userPrincipalName, domain, distinguishedName/OU, sponsor, company, startDate, endDate, employeeType, mail, displayName, givenName, sn, accountExpires, userAccountControl, memberOf, extensionAttribute1, extensionAttribute2, sourceSystem, and msDS-ConsistencyGuid.",
+        "Under which conditions are user accounts moved between OUs, and how is this process managed?": "Moves between OUs are performed only when they are consistent with policy, GPOs, and the target delegation model. Moves between categories or domains require a controlled process, impact analysis, and are not simple LDAP moves.",
+        "Are there any exceptions or non‑standard scenarios that should be considered to avoid issues or surprises during the IGA integration?": "Ambiguity between AD-Azure naming, AD DS domains, and the cloud tenant; delay between AD DS and Entra ID; cloud revocation is not immediate; incorrect country/region OU; residual manual management not tracked; use of RPC/SMB ports not required; premature deletion during retention/legal hold.",
+        "Which attributes are included in the synchronization scope between Active Directory and Azure AD?": "Synchronization between Active Directory and Microsoft Entra ID includes: userPrincipalName, sAMAccountName, msDS-ConsistencyGuid, givenName, sn, displayName, employeeID, employeeType, department, company, manager, countryCode, mail, proxyAddresses, account status (enabled/disabled), membership in authorized security groups, extensionAttribute1, and extensionAttribute2. Synchronization is predominantly one-way from on-premises AD to Entra ID via Microsoft Entra Connect Sync.",
+        "How are user accounts managed with respect to the value of the “company” attribute (e.g., OU placement, group membership, licenses)?": "The company attribute identifies the employing company and influences provisioning: it contributes to OU placement together with country and workLocation, may determine membership in specific corporate groups together with role and department, and may affect Microsoft 365 license assignment through dedicated groups. A company change triggers a reassessment of OU, groups, and licenses.",
+        "Is there a dedicated OU (or set of OUs) for groups, and how is it structured?": "OU=Groups,OU=IT,DC=corp,DC=example,DC=test, with equivalent structures for DE and FR.",
+        "Are Office 365 licenses assigned via group membership in Active Directory or Azure AD?": "Office 365 licenses are assigned via on-premises Active Directory groups, synchronized to Entra ID, where the actual license assignment is performed through Group-Based Licensing.",
+        "How are Office 365 licenses currently assigned and managed (e.g., via group membership, direct assignment, other rules)?": "Office 365 licenses are assigned via on-premises Active Directory groups, synchronized to Entra ID, where the actual license assignment is performed through Group-Based Licensing.",
+        "Which groups must be assigned by default based on specific rules (e.g., country, organization, role, contract type)?": "Automatic assignment includes: employees `GG-CORP-AllEmployees`; department/role-specific groups such as `GG-IT-DigitalPlatforms`; external users limited groups such as `GG-EXT-PortalDemo` subject to approval; license groups such as `LIC-M365-E3` according to the user profile. The groups are documented examples and the automatic assignment rules still need to be formalized.",
+        "Are there standard groups that must be automatically assigned to specific user classes (e.g., by organization, country, role)?": "The planned standard groups are: `GG-CORP-AllEmployees`, `GG-IT-DigitalPlatforms`, `GG-EXT-PortalDemo`, `GG-EXT-VPN-Limited`, `LIC-M365-E3`. Assignment depends on user type, organization, country, and role. The groups are documented, while the automatic assignment rules still need to be formalized.",
+        "How many managed applications are in scope, and is there an attribute available to identify the application associated with each group or entitlement?": "The number of managed applications is not specified in the document. To identify the application associated with each group or entitlement, we propose a custom attribute `applicationID`, containing a unique identifier. The group-to-application mapping and the actual number of applications in scope still need to be formalized.",
+        "What is the approximate number of users to be managed per country?": "The system manages approximately 21,700 active users in total. Indicative country distribution, assumed for the scenario: Italy 10,500 users, Germany 5,200 users, France 3,500 users, other countries (EMEA, AMER, APAC) 2,500 users. The total is documented, while the geographic distribution is a fictional estimate to be validated.",
+        "What is the current structure and naming convention used for SAMAccountName and UPN?": "The naming convention is: employee sAMAccountName = first initial + normalized surname (e.g., `gbianchi`); external sAMAccountName = `x-` prefix + first initial + surname (e.g., `x-oconti`); employee UPN = `firstname.lastname@example.test`; external UPN = `firstname.lastname.ext@example.test`. The sAMAccountName is limited to 20 characters; collisions are handled with numeric suffixes; special characters are normalized. Both identifiers are preferably immutable after creation.",
+        "Is there a dedicated OU (or set of OUs) for disabled accounts, and how is it used?": "Yes, dedicated Disabled OUs are planned in both domains:\n- CORP: `OU=Disabled,OU=Users,OU=IT,DC=corp,DC=example,DC=test`.\n- EXT: `OU=Disabled,OU=Users,OU=IT,OU=EMEA,DC=ext,DC=example,DC=test`.\nUpon termination, the account is disabled, non-essential groups are removed, and the account is moved to the Disabled OU of the owning domain."
+      },
+      "completeness_score": 100.0,
+      "criticality_score": null,
+      "suggested_criticality": 50.0,
+      "answer_review": {
+        "reviewed_at": "2026-12-02T14:41:31+00:00",
+        "items": [
+          {
+            "question": "How many Active Directory domains are in scope, and what are their names?",
+            "answer": "Corp.example.test (NetBIOS CORP); ext.example.test (NetBIOS EXT)",
+            "status": "clear",
+            "reason": "",
+            "follow_up": "",
+            "asked": [
+              "how many Active Directory domains are in scope",
+              "their names"
+            ],
+            "missing": [],
+            "evidence": ""
+          },
+          {
+            "question": "Which environments are available for Active Directory (e.g., PROD only, or also DEV/TEST/UAT)?",
+            "answer": "PROD, UAT and DEV",
+            "status": "clear",
+            "reason": "",
+            "follow_up": "",
+            "asked": [
+              "which environments are available for Active Directory"
+            ],
+            "missing": [],
+            "evidence": ""
+          },
+          {
+            "question": "Where is Active Directory located in the network, and which firewall rules or network constraints are relevant for the IGA integration?",
+            "answer": "The production domain controllers are located in the fictional EU data centers DC-MIL and DC-FRA, within protected server segments. The integration originates from two dedicated integration hosts in the Integration Zone. There is no direct Internet access. LDAPS TCP 636 with TLS 1.2+ and internal certificates is mandatory; secure GC TCP 3269 only if needed. Kerberos 88, DNS 53, SMB 445, RPC 135 + 49152–65535, WinRM 5986, and NTP 123 are allowed only according to the agreed matrix and business need. The rules are source/destination allow-lists; simple LDAP 389 and any-any rules are prohibited.",
+            "status": "clear",
+            "reason": "",
+            "follow_up": "",
+            "asked": [
+              "where is Active Directory located in the network",
+              "which firewall rules or network constraints are relevant"
+            ],
+            "missing": [],
+            "evidence": ""
+          },
+          {
+            "question": "What is the current process for account creation, modification, and disabling in Active Directory?",
+            "answer": "Requests originate from HR or ticketing, are approved by the manager/application owner, and are executed manually by the Service Desk using the console and controlled scripts. Changes follow HR events or authorized tickets. Urgent terminations are disabled immediately; planned terminations are processed daily. The process includes removal of non-essential groups, moving the account to the Disabled OU, revocation of cloud sessions, and a 90-day retention period before deletion. Tickets, AD audit logs, script logs, and cloud logs constitute the evidence.",
+            "status": "clear",
+            "reason": "",
+            "follow_up": "",
+            "asked": [
+              "current process for account creation",
+              "modification",
+              "disabling in Active Directory"
+            ],
+            "missing": [],
+            "evidence": ""
+          },
+          {
+            "question": "Can we perform a deep dive on a sample employee account to review all relevant attributes and their values?",
+            "answer": "Giulia Bianchi, employeeID E104582, sAMAccountName gbianchi, UPN giulia.bianchi@example.test, domain CORP, OU IT/Users/Employees, fictional manager, organizational attributes, mail/proxyAddresses, account status, timestamps, groups, HR source, and source anchor.",
+            "status": "clear",
+            "reason": "",
+            "follow_up": "",
+            "asked": [
+              "review all relevant attributes and their values"
+            ],
+            "missing": [],
+            "evidence": ""
+          },
+          {
+            "question": "Can we perform a deep dive on a sample external account to review all relevant attributes and their values?",
+            "answer": "Omar Conti, externalID X-77821, fictional internal sponsor, Vendor Demo S.r.l., period 01/03/2026–31/12/2026, sAMAccountName x-oconti, UPN omar.conti.ext@example.test, domain EXT, OU EMEA/IT/Users/External, employeeType Contractor, synthetic external mail, accountExpires, limited groups, extensionAttribute1=External and extensionAttribute2 with sponsor ID.",
+            "status": "clear",
+            "reason": "",
+            "follow_up": "",
+            "asked": [
+              "review all relevant attributes and their values"
+            ],
+            "missing": [],
+            "evidence": ""
+          },
+          {
+            "question": "What is the current OU hierarchy structure in Active Directory, and how is it organized (e.g., by country, organization, function)?",
+            "answer": "CORP is organized first by country (IT, DE, FR), then by Users, Computers, Groups, and Service Accounts; Users contains Employees, Privileged, and Disabled. EXT is organized by region (EMEA, AMER, APAC), then by country and Users/External/Disabled. The Tier0/Domain Controllers and Sync OUs are technical, protected, and outside ordinary provisioning.",
+            "status": "clear",
+            "reason": "",
+            "follow_up": "",
+            "asked": [
+              "current OU hierarchy structure in Active Directory",
+              "how is it organized"
+            ],
+            "missing": [],
+            "evidence": ""
+          },
+          {
+            "question": "Are there dedicated OUs for employees and separate OUs for external users?",
+            "answer": "Yes. Employees use the Employees OU in the CORP domain; external users use the External OU in the EXT domain. The populations are therefore separated both by dedicated OUs and by distinct domains.",
+            "status": "clear",
+            "reason": "",
+            "follow_up": "",
+            "asked": [
+              "dedicated OUs for employees",
+              "separate OUs for external users"
+            ],
+            "missing": [],
+            "evidence": ""
+          },
+          {
+            "question": "Are there dedicated OUs for different countries or geographic regions?",
+            "answer": "Yes. CORP has OUs by country; EXT has OUs by region and then by country.",
+            "status": "clear",
+            "reason": "",
+            "follow_up": "",
+            "asked": [
+              "dedicated OUs for different countries or geographic regions"
+            ],
+            "missing": [],
+            "evidence": ""
+          },
+          {
+            "question": "What is the approximate number of groups defined, and are meaningful descriptions available for these groups?",
+            "answer": "4,800 groups in CORP, 1,100 in EXT, 5,900 total; only a portion is manageable through the integration.",
+            "status": "partial",
+            "reason": "The answer gives the approximate number of groups but does not say whether meaningful descriptions are available.",
+            "follow_up": "Are meaningful descriptions available for these groups?",
+            "asked": [
+              "approximate number of groups defined",
+              "meaningful descriptions available for these groups"
+            ],
+            "missing": [
+              "meaningful descriptions available for these groups"
+            ],
+            "evidence": "\"4,800 groups in CORP, 1,100 in EXT, 5,900 total; only a portion is manageable through the integration.\""
+          },
+          {
+            "question": "What is the current Azure AD Connect synchronization schedule (frequency, timing)?",
+            "answer": "Delta reconciliation every 15 minutes; full reconciliation overnight.",
+            "status": "clear",
+            "reason": "",
+            "follow_up": "",
+            "asked": [
+              "current Azure AD Connect synchronization schedule (frequency, timing)"
+            ],
+            "missing": [],
+            "evidence": ""
+          },
+          {
+            "question": "Are there any customizations or particular/critical scenarios in Active Directory or Azure AD that we should be aware of for the IGA integration?",
+            "answer": "Ambiguity between AD-Azure naming, AD DS domains, and the cloud tenant; delay between AD DS and Entra ID; cloud revocation is not immediate; incorrect country/region OU; residual manual management not tracked; use of RPC/SMB ports not required; premature deletion during retention/legal hold.",
+            "status": "clear",
+            "reason": "",
+            "follow_up": "",
+            "asked": [
+              "any customizations or particular/critical scenarios in Active Directory or Azure AD",
+              "we should be aware of for the IGA integration"
+            ],
+            "missing": [],
+            "evidence": ""
+          },
+          {
+            "question": "How is the OU hierarchy currently structured in Active Directory (e.g., by country, organization, function)?",
+            "answer": "CORP is organized first by country (IT, DE, FR), then by Users, Computers, Groups, and Service Accounts; Users contains Employees, Privileged, and Disabled. EXT is organized by region (EMEA, AMER, APAC), then by country and Users/External/Disabled.",
+            "status": "clear",
+            "reason": "",
+            "follow_up": "",
+            "asked": [
+              "how is the OU hierarchy currently structured in Active Directory"
+            ],
+            "missing": [],
+            "evidence": ""
+          },
+          {
+            "question": "Which rules are currently applied to determine in which OU a new account must be created?",
+            "answer": "Employees: the country is determined by legal entity and work location; if the two data points are inconsistent, the account is not created automatically and is routed to HR/AD Operations. External users: region and country are determined by the supplier’s country and the approved assignment; if the assignment country is missing, the supplier’s country is used only after sponsor confirmation.",
+            "status": "clear",
+            "reason": "",
+            "follow_up": "",
+            "asked": [
+              "which rules are currently applied to determine in which OU a new account must be created"
+            ],
+            "missing": [],
+            "evidence": ""
+          },
+          {
+            "question": "Which rules govern the provisioning of individual attributes (both basic and any other mandatory attributes) for user accounts?",
+            "answer": "Documented attributes for employees: employeeID, sAMAccountName, userPrincipalName, domain, distinguishedName/OU, manager, department, company, c/countryCode, employeeType, displayName, givenName, sn, accountEnabled, userAccountControl; mail, proxyAddresses, accountExpires, whenCreated, lastLogonTimestamp, memberOf, sourceSystem, and msDS-ConsistencyGuid are present with varying source-of-authority and editability. For external users: externalID, sAMAccountName, userPrincipalName, domain, distinguishedName/OU, sponsor, company, startDate, endDate, employeeType, mail, displayName, givenName, sn, accountExpires, userAccountControl, memberOf, extensionAttribute1, extensionAttribute2, sourceSystem, and msDS-ConsistencyGuid.",
+            "status": "clear",
+            "reason": "",
+            "follow_up": "",
+            "asked": [
+              "which rules govern the provisioning of individual attributes",
+              "both basic and any other mandatory attributes",
+              "for user accounts"
+            ],
+            "missing": [],
+            "evidence": ""
+          },
+          {
+            "question": "Under which conditions are user accounts moved between OUs, and how is this process managed?",
+            "answer": "Moves between OUs are performed only when they are consistent with policy, GPOs, and the target delegation model. Moves between categories or domains require a controlled process, impact analysis, and are not simple LDAP moves.",
+            "status": "clear",
+            "reason": "",
+            "follow_up": "",
+            "asked": [
+              "under which conditions are user accounts moved between OUs",
+              "how is this process managed"
+            ],
+            "missing": [],
+            "evidence": ""
+          },
+          {
+            "question": "Are there any exceptions or non‑standard scenarios that should be considered to avoid issues or surprises during the IGA integration?",
+            "answer": "Ambiguity between AD-Azure naming, AD DS domains, and the cloud tenant; delay between AD DS and Entra ID; cloud revocation is not immediate; incorrect country/region OU; residual manual management not tracked; use of RPC/SMB ports not required; premature deletion during retention/legal hold.",
+            "status": "clear",
+            "reason": "",
+            "follow_up": "",
+            "asked": [
+              "any exceptions or non-standard scenarios that should be considered to avoid issues or surprises during the IGA integration"
+            ],
+            "missing": [],
+            "evidence": ""
+          },
+          {
+            "question": "Which attributes are included in the synchronization scope between Active Directory and Azure AD?",
+            "answer": "Synchronization between Active Directory and Microsoft Entra ID includes: userPrincipalName, sAMAccountName, msDS-ConsistencyGuid, givenName, sn, displayName, employeeID, employeeType, department, company, manager, countryCode, mail, proxyAddresses, account status (enabled/disabled), membership in authorized security groups, extensionAttribute1, and extensionAttribute2. Synchronization is predominantly one-way from on-premises AD to Entra ID via Microsoft Entra Connect Sync.",
+            "status": "clear",
+            "reason": "",
+            "follow_up": "",
+            "asked": [
+              "which attributes are included in the synchronization scope between Active Directory and Azure AD"
+            ],
+            "missing": [],
+            "evidence": ""
+          },
+          {
+            "question": "How are user accounts managed with respect to the value of the “company” attribute (e.g., OU placement, group membership, licenses)?",
+            "answer": "The company attribute identifies the employing company and influences provisioning: it contributes to OU placement together with country and workLocation, may determine membership in specific corporate groups together with role and department, and may affect Microsoft 365 license assignment through dedicated groups. A company change triggers a reassessment of OU, groups, and licenses.",
+            "status": "clear",
+            "reason": "",
+            "follow_up": "",
+            "asked": [
+              "how are user accounts managed with respect to the value of the “company” attribute"
+            ],
+            "missing": [],
+            "evidence": ""
+          },
+          {
+            "question": "Is there a dedicated OU (or set of OUs) for groups, and how is it structured?",
+            "answer": "OU=Groups,OU=IT,DC=corp,DC=example,DC=test, with equivalent structures for DE and FR.",
+            "status": "clear",
+            "reason": "",
+            "follow_up": "",
+            "asked": [
+              "a dedicated OU (or set of OUs) for groups",
+              "how is it structured"
+            ],
+            "missing": [],
+            "evidence": ""
+          },
+          {
+            "question": "Are Office 365 licenses assigned via group membership in Active Directory or Azure AD?",
+            "answer": "Office 365 licenses are assigned via on-premises Active Directory groups, synchronized to Entra ID, where the actual license assignment is performed through Group-Based Licensing.",
+            "status": "clear",
+            "reason": "",
+            "follow_up": "",
+            "asked": [
+              "Office 365 licenses are assigned via group membership in Active Directory or Azure AD"
+            ],
+            "missing": [],
+            "evidence": ""
+          },
+          {
+            "question": "How are Office 365 licenses currently assigned and managed (e.g., via group membership, direct assignment, other rules)?",
+            "answer": "Office 365 licenses are assigned via on-premises Active Directory groups, synchronized to Entra ID, where the actual license assignment is performed through Group-Based Licensing.",
+            "status": "clear",
+            "reason": "",
+            "follow_up": "",
+            "asked": [
+              "how are Office 365 licenses currently assigned and managed"
+            ],
+            "missing": [],
+            "evidence": ""
+          },
+          {
+            "question": "Which groups must be assigned by default based on specific rules (e.g., country, organization, role, contract type)?",
+            "answer": "Automatic assignment includes: employees `GG-CORP-AllEmployees`; department/role-specific groups such as `GG-IT-DigitalPlatforms`; external users limited groups such as `GG-EXT-PortalDemo` subject to approval; license groups such as `LIC-M365-E3` according to the user profile. The groups are documented examples and the automatic assignment rules still need to be formalized.",
+            "status": "partial",
+            "reason": "The answer says the automatic assignment rules still need to be formalized.",
+            "follow_up": "What are the formalized automatic assignment rules for these default groups?",
+            "asked": [
+              "which groups must be assigned by default based on specific rules"
+            ],
+            "missing": [],
+            "evidence": "\"The groups are documented examples and the automatic assignment rules still need to be formalized.\""
+          },
+          {
+            "question": "Are there standard groups that must be automatically assigned to specific user classes (e.g., by organization, country, role)?",
+            "answer": "The planned standard groups are: `GG-CORP-AllEmployees`, `GG-IT-DigitalPlatforms`, `GG-EXT-PortalDemo`, `GG-EXT-VPN-Limited`, `LIC-M365-E3`. Assignment depends on user type, organization, country, and role. The groups are documented, while the automatic assignment rules still need to be formalized.",
+            "status": "partial",
+            "reason": "The answer says the automatic assignment rules still need to be formalized.",
+            "follow_up": "What are the formalized automatic assignment rules for these standard groups?",
+            "asked": [
+              "are there standard groups that must be automatically assigned to specific user classes"
+            ],
+            "missing": [],
+            "evidence": "\"The groups are documented, while the automatic assignment rules still need to be formalized.\""
+          },
+          {
+            "question": "How many managed applications are in scope, and is there an attribute available to identify the application associated with each group or entitlement?",
+            "answer": "The number of managed applications is not specified in the document. To identify the application associated with each group or entitlement, we propose a custom attribute `applicationID`, containing a unique identifier. The group-to-application mapping and the actual number of applications in scope still need to be formalized.",
+            "status": "partial",
+            "reason": "The answer does not specify how many managed applications are in scope, and it says the number is not specified in the document.",
+            "follow_up": "How many managed applications are in scope?",
+            "asked": [
+              "how many managed applications are in scope",
+              "is there an attribute available to identify the application associated with each group or entitlement"
+            ],
+            "missing": [
+              "how many managed applications are in scope"
+            ],
+            "evidence": "\"The number of managed applications is not specified in the document.\""
+          },
+          {
+            "question": "What is the approximate number of users to be managed per country?",
+            "answer": "The system manages approximately 21,700 active users in total. Indicative country distribution, assumed for the scenario: Italy 10,500 users, Germany 5,200 users, France 3,500 users, other countries (EMEA, AMER, APAC) 2,500 users. The total is documented, while the geographic distribution is a fictional estimate to be validated.",
+            "status": "partial",
+            "reason": "The country distribution is presented as an estimate to be validated.",
+            "follow_up": "What is the validated approximate number of users to be managed per country?",
+            "asked": [
+              "what is the approximate number of users to be managed per country"
+            ],
+            "missing": [],
+            "evidence": "\"The geographic distribution is a fictional estimate to be validated.\""
+          },
+          {
+            "question": "What is the current structure and naming convention used for SAMAccountName and UPN?",
+            "answer": "The naming convention is: employee sAMAccountName = first initial + normalized surname (e.g., `gbianchi`); external sAMAccountName = `x-` prefix + first initial + surname (e.g., `x-oconti`); employee UPN = `firstname.lastname@example.test`; external UPN = `firstname.lastname.ext@example.test`. The sAMAccountName is limited to 20 characters; collisions are handled with numeric suffixes; special characters are normalized. Both identifiers are preferably immutable after creation.",
+            "status": "clear",
+            "reason": "",
+            "follow_up": "",
+            "asked": [
+              "current structure and naming convention used for SAMAccountName and UPN"
+            ],
+            "missing": [],
+            "evidence": ""
+          },
+          {
+            "question": "Is there a dedicated OU (or set of OUs) for disabled accounts, and how is it used?",
+            "answer": "Yes, dedicated Disabled OUs are planned in both domains:\n- CORP: `OU=Disabled,OU=Users,OU=IT,DC=corp,DC=example,DC=test`.\n- EXT: `OU=Disabled,OU=Users,OU=IT,OU=EMEA,DC=ext,DC=example,DC=test`.\nUpon termination, the account is disabled, non-essential groups are removed, and the account is moved to the Disabled OU of the owning domain.",
+            "status": "clear",
+            "reason": "",
+            "follow_up": "",
+            "asked": [
+              "a dedicated OU (or set of OUs) for disabled accounts",
+              "how is it used"
+            ],
+            "missing": [],
+            "evidence": ""
+          }
+        ]
+      },
+      "created_at": "2026-10-16T12:45:06"
+    },
+    {
+      "company": "Cantieri Tirreno",
+      "target_system": "Gestionale Commesse Navali (Oracle)",
+      "system_type": "Target DB",
+      "collected_data_original": {
+        "Is user profiling (e.g., roles, permissions) managed directly in the local database?": "Sì, la profilazione è tutta nel database: i profili sono definiti nella tabella GCN_PROFILES (PROFILE_CODE, DESCRIPTION) e assegnati agli utenti in GCN_USER_PROFILES. Non ci sono gruppi AD che diano permessi applicativi.",
+        "Is there a user‑friendly description stored in the database for each access right?": "In parte: GCN_PROFILES.DESCRIPTION esiste ma per molti profili contiene solo il codice ripetuto. Le descrizioni vere le dovrebbe scrivere il responsabile applicativo, ma non so quando.",
+        "Are the same profiles/access‑rights structures used across the different instances of the target system?": "PROD (GCNPRD) e collaudo (GCNCOL) usano gli stessi profili; in sviluppo (GCNDEV) ci sono profili di test in più con prefisso TST_ che non vanno gestiti dall'IGA. L'integrazione va fatta prima su collaudo e poi su PROD.",
+        "Will a dedicated service account be created for the database connector with read/write permissions, and what are the expected privileges for this account?": "Sì, creeremo l'utente Oracle SVC_IGA_GCN su ogni istanza. Privilegi: SELECT, INSERT, UPDATE su GCN_USERS e GCN_USER_PROFILES, DELETE solo su GCN_USER_PROFILES, SELECT su GCN_PROFILES ed EXECUTE sul package GCN_PKG. La password la gestisce il team DBA con rotazione ogni 90 giorni."
+      },
+      "collected_data_english": {
+        "Is user profiling (e.g., roles, permissions) managed directly in the local database?": "Yes, user profiling is entirely managed in the database: profiles are defined in the GCN_PROFILES table (PROFILE_CODE, DESCRIPTION) and assigned to users in GCN_USER_PROFILES. There are no AD groups granting application permissions.",
+        "Is there a user‑friendly description stored in the database for each access right?": "Partially: GCN_PROFILES.DESCRIPTION exists, but for many profiles it only contains the code repeated. The actual descriptions should be entered by the application owner, but I do not know when.",
+        "Are the same profiles/access‑rights structures used across the different instances of the target system?": "PROD (GCNPRD) and test (GCNCOL) use the same profiles; in development (GCNDEV) there are additional test profiles with the TST_ prefix that must not be managed by the IGA. Integration should be done first on test and then on PROD.",
+        "Will a dedicated service account be created for the database connector with read/write permissions, and what are the expected privileges for this account?": "Yes, we will create the Oracle user SVC_IGA_GCN on each instance. Privileges: SELECT, INSERT, UPDATE on GCN_USERS and GCN_USER_PROFILES, DELETE only on GCN_USER_PROFILES, SELECT on GCN_PROFILES, and EXECUTE on the GCN_PKG package. The password is managed by the DBA team with rotation every 90 days."
+      },
+      "completeness_score": 100.0,
+      "criticality_score": null,
+      "suggested_criticality": 15.0,
+      "answer_review": {
+        "reviewed_at": "2026-12-11T15:17:07+00:00",
+        "items": [
+          {
+            "question": "Is user profiling (e.g., roles, permissions) managed directly in the local database?",
+            "answer": "Yes, user profiling is entirely managed in the database: profiles are defined in the GCN_PROFILES table (PROFILE_CODE, DESCRIPTION) and assigned to users in GCN_USER_PROFILES. There are no AD groups granting application permissions.",
+            "status": "clear",
+            "reason": "",
+            "follow_up": "",
+            "asked": [
+              "user profiling",
+              "managed directly in the local database"
+            ],
+            "missing": [],
+            "evidence": ""
+          },
+          {
+            "question": "Is there a user‑friendly description stored in the database for each access right?",
+            "answer": "Partially: GCN_PROFILES.DESCRIPTION exists, but for many profiles it only contains the code repeated. The actual descriptions should be entered by the application owner, but I do not know when.",
+            "status": "partial",
+            "reason": "The answer says when the actual descriptions will be entered is unknown.",
+            "follow_up": "When will the actual descriptions be entered by the application owner?",
+            "asked": [
+              "a user-friendly description",
+              "stored in the database for each access right"
+            ],
+            "missing": [],
+            "evidence": "\"the actual descriptions should be entered by the application owner, but I do not know when.\""
+          },
+          {
+            "question": "Are the same profiles/access‑rights structures used across the different instances of the target system?",
+            "answer": "PROD (GCNPRD) and test (GCNCOL) use the same profiles; in development (GCNDEV) there are additional test profiles with the TST_ prefix that must not be managed by the IGA. Integration should be done first on test and then on PROD.",
+            "status": "clear",
+            "reason": "",
+            "follow_up": "",
+            "asked": [
+              "the same profiles/access-rights structures",
+              "across the different instances of the target system"
+            ],
+            "missing": [],
+            "evidence": ""
+          },
+          {
+            "question": "Will a dedicated service account be created for the database connector with read/write permissions, and what are the expected privileges for this account?",
+            "answer": "Yes, we will create the Oracle user SVC_IGA_GCN on each instance. Privileges: SELECT, INSERT, UPDATE on GCN_USERS and GCN_USER_PROFILES, DELETE only on GCN_USER_PROFILES, SELECT on GCN_PROFILES, and EXECUTE on the GCN_PKG package. The password is managed by the DBA team with rotation every 90 days.",
+            "status": "clear",
+            "reason": "",
+            "follow_up": "",
+            "asked": [
+              "a dedicated service account",
+              "with read/write permissions",
+              "the expected privileges for this account"
+            ],
+            "missing": [],
+            "evidence": ""
+          }
+        ]
+      },
+      "created_at": "2026-12-02T14:31:21"
+    },
+    {
+      "company": "Cantieri Tirreno",
+      "target_system": "Portale Fornitori e Subappalti (SQL Server)",
+      "system_type": "Target DB",
+      "collected_data_original": {
+        "Is the target system deployed on‑premises?": "Yes. The Supplier and Subcontractor Portal (PFS) is hosted on-premises in the La Spezia data center, on two Windows Server 2022 application servers (PFS-APP01, PFS-APP02) behind an F5 load balancer, with the database on the SQL Server cluster SQLCL-PRD02.",
+        "Where is the target system located in the network (e.g., LAN, Secure Zone, DMZ)?": "The application servers are in the DMZ because external suppliers reach the portal from the Internet (https://fornitori.cantieritirreno.example). The database cluster is in the Secure Zone; only the application servers and the IGA job server will be allowed to reach SQL Server on TCP 1433.",
+        "Does the target system use a local database as its primary authentication mechanism?": "Partly. Internal employees log in with Active Directory credentials through Kerberos/Windows authentication. External users (supplier staff) authenticate against the local database: passwords are stored as salted hashes in PFS_USERS.PWD_HASH. So the local database is the primary authentication mechanism only for externals.",
+        "Does the target system use a database (e.g., SQL) as its authorization system?": "Yes. All authorization is in SQL Server: roles are in the table PFS_ROLES and assigned to users in PFS_USER_ROLES. The application does not read any AD group for authorization.",
+        "Is the target system available only in the PROD environment, or are there additional environments (e.g., DEV, TEST, UAT)?": "There are three environments: PROD (database PFS_PRD on SQLCL-PRD02), TEST (PFS_TST on SQLTST01) and DEV (PFS_DEV on SQLDEV01). TEST is refreshed from PROD every quarter with anonymised e-mails. The IGA integration must be configured on TEST first and then on PROD; DEV is out of scope.",
+        "Which database technology is used by the target system (e.g., Oracle, Microsoft SQL Server, other)?": "Microsoft SQL Server 2019 Enterprise Edition, Always On availability group on the cluster SQLCL-PRD02, collation Latin1_General_CI_AS.",
+        "Is there a separate instance of the target system for each country or business unit?": "No. There is a single instance shared by the three shipyards (La Spezia, Livorno, Genova). The shipyard is an attribute of the user (PFS_USERS.YARD_CODE with values SP, LI, GE).",
+        "Are there currently any relevant activities or projects ongoing that could impact the IGA integration for this target system?": "Yes. A migration of the portal to version 5.0 is planned for Q3 2027; the vendor said the table structure of PFS_USERS will stay the same but a new column for MFA will be added. We have no detailed schedule yet.",
+        "Is it necessary to create user records in the local database in order to grant access to the application?": "Yes. Every user, internal or external, must have a record in PFS_USERS to log in; without the record the login is refused even for AD users.",
+        "What is the key/username that must be used to uniquely identify users in the local database?": "USERNAME in PFS_USERS, unique and case-insensitive. For employees it is the AD sAMAccountName (e.g. mrossi). For externals it is the supplier VAT number followed by a progressive number, e.g. 01234567890-01.",
+        "Is it possible to create more than one record in the local database for the same user (e.g., multiple profiles or accounts)?": "No. The unique constraint on USERNAME prevents duplicates; a person working for two suppliers gets two different usernames (one per supplier VAT number), which we treat as two different external accounts.",
+        "Which attributes must be specified in the user record in the local database, and for each attribute, is it mandatory or optional?": "Mandatory: USERNAME, FIRST_NAME, LAST_NAME, EMAIL, USER_TYPE (INT for employees, EXT for externals), STATUS, CREATED_ON. Mandatory only for externals: SUPPLIER_VAT and SUPPLIER_NAME. Optional: PHONE, YARD_CODE, COST_CENTER (employees only), VALID_UNTIL (end of contract for externals), LAST_LOGIN (written by the application, read-only for IGA).",
+        "Is there a specific attribute in the user record that represents the user status, and which status values are possible?": "Yes, STATUS. Values: A = active, S = suspended (temporary block, e.g. supplier audit), D = disabled. The application also blocks login automatically when VALID_UNTIL is in the past, without changing STATUS.",
+        "Is there a basic security group in Active Directory that is required to allow access to the application?": "No. There is no AD group required; access depends only on the record in PFS_USERS.",
+        "Is user profiling (e.g., roles, permissions) managed directly in the local database?": "Yes, completely in the database through roles.",
+        "Is there a separate table in the database dedicated to access rights/permissions?": "Yes, PFS_ROLES.",
+        "Which attributes are present in the access‑rights table in the database (e.g., code, description, type, scope)?": "PFS_ROLES has ROLE_CODE (primary key), ROLE_NAME, ROLE_DESC, ROLE_SCOPE (INT, EXT or ALL to say which user type may receive it) and IS_PRIVILEGED (Y/N).",
+        "Is there a specific naming convention (nomenclature) used for access rights in the database?": "Yes: PFS_<AREA>_<FUNCTION>, for example PFS_PURCH_BUYER, PFS_QUAL_INSPECTOR, PFS_SUPP_VIEWER, PFS_ADMIN_SYS.",
+        "Is there a user‑friendly description stored in the database for each access right?": "Partially. ROLE_DESC is filled for all 18 roles but for about half of them it is a technical text written by the vendor; the Purchasing office should rewrite them, but I'm not sure who will do it.",
+        "Is profiling in the database managed via specific attributes on the user table, or via a separate table that manages assignments between access rights and users?": "Through a separate assignment table, PFS_USER_ROLES (USERNAME, ROLE_CODE, ASSIGNED_ON, ASSIGNED_BY), primary key USERNAME + ROLE_CODE, foreign keys to PFS_USERS and PFS_ROLES. A user can have several roles.",
+        "Are the same profiles/access‑rights structures used across the different instances of the target system?": "Yes, PROD and TEST have the same 18 roles. DEV has some extra test roles with prefix PFS_TST_ which must be ignored.",
+        "Is access to the application allowed to both employees and external users, or only to employees?": "Both. About 450 employees (Purchasing, Quality, Planning, Finance) and about 2,300 external users from roughly 600 suppliers and subcontractors.",
+        "Are there internal departments/areas that mostly or exclusively have access to the system, or that have access with specific privileged profiles?": "Purchasing has the buyer roles (PFS_PURCH_BUYER, PFS_PURCH_MANAGER); Quality has PFS_QUAL_INSPECTOR. The privileged role PFS_ADMIN_SYS is reserved to the 3 people of the IT application team.",
+        "Are there internal departments/areas that must not have access to the system, or that must not receive certain access profiles?": "External users must never receive roles with ROLE_SCOPE = INT or IS_PRIVILEGED = Y. Employees of HR and of the shipyard production departments must not have access at all.",
+        "How does the current process work when a user needs to obtain access to the application for the first time?": "Employees: the manager opens a ServiceNow request (catalog item 'PFS access'), the IT application team creates the user in PFS_USERS and assigns the roles by SQL script. Externals: the buyer responsible for the supplier sends an e-mail with the supplier's staff list to the application team, who create the accounts and send the initial password by e-mail. It takes 2-5 working days.",
+        "How does the current process work for changes to existing accounts (e.g., role changes, department changes, profile updates)?": "Changes go through the same ServiceNow item and are applied manually by the application team. There is no automatic update when an employee changes department, so old roles often remain.",
+        "What happens to access rights and profiles when a user is disabled or terminated in the system?": "For employees, when the AD account is disabled the PFS record stays active until someone notices; we do a manual check every six months. For externals, the buyer should ask for disabling at the end of the contract, otherwise VALID_UNTIL blocks the login. Roles are not removed on disabling, records are never deleted (kept 10 years for audit).",
+        "Are there any Segregation of Duties (SoD) rules or constraints defined among the access rights/profiles?": "Yes, two rules: PFS_PURCH_BUYER and PFS_PURCH_APPROVER cannot be held by the same person; PFS_QUAL_INSPECTOR cannot be combined with any PFS_SUPP_* role. Today these are checked only manually at the yearly audit.",
+        "Are there any customizations or particular/critical scenarios that we should consider for this target system?": "Externals change suppliers often: when a person moves to another supplier, a new username is created and the old one must be disabled. Also, the initial password for externals is generated by the application through the stored procedure dbo.usp_PFS_ResetPassword, which sends the e-mail; IGA must call it instead of writing PWD_HASH.",
+        "Will a dedicated service account be created for the database connector with read/write permissions, and what are the expected privileges for this account?": "Yes. We will create the SQL login svc_iga_pfs (SQL authentication, password in CyberArk) on PROD and TEST. Privileges: SELECT on PFS_USERS, PFS_ROLES, PFS_USER_ROLES; INSERT and UPDATE on PFS_USERS (except PWD_HASH and LAST_LOGIN, via column-level DENY); INSERT and DELETE on PFS_USER_ROLES; EXECUTE on dbo.usp_PFS_ResetPassword. No DELETE on PFS_USERS."
+      },
+      "collected_data_english": {
+        "Is the target system deployed on‑premises?": "Yes. The Supplier and Subcontractor Portal (PFS) is hosted on-premises in the La Spezia data center, on two Windows Server 2022 application servers (PFS-APP01, PFS-APP02) behind an F5 load balancer, with the database on the SQL Server cluster SQLCL-PRD02.",
+        "Where is the target system located in the network (e.g., LAN, Secure Zone, DMZ)?": "The application servers are in the DMZ because external suppliers reach the portal from the Internet (https://fornitori.cantieritirreno.example). The database cluster is in the Secure Zone; only the application servers and the IGA job server will be allowed to reach SQL Server on TCP 1433.",
+        "Does the target system use a local database as its primary authentication mechanism?": "Partly. Internal employees log in with Active Directory credentials through Kerberos/Windows authentication. External users (supplier staff) authenticate against the local database: passwords are stored as salted hashes in PFS_USERS.PWD_HASH. So the local database is the primary authentication mechanism only for externals.",
+        "Does the target system use a database (e.g., SQL) as its authorization system?": "Yes. All authorization is in SQL Server: roles are in the table PFS_ROLES and assigned to users in PFS_USER_ROLES. The application does not read any AD group for authorization.",
+        "Is the target system available only in the PROD environment, or are there additional environments (e.g., DEV, TEST, UAT)?": "There are three environments: PROD (database PFS_PRD on SQLCL-PRD02), TEST (PFS_TST on SQLTST01) and DEV (PFS_DEV on SQLDEV01). TEST is refreshed from PROD every quarter with anonymised e-mails. The IGA integration must be configured on TEST first and then on PROD; DEV is out of scope.",
+        "Which database technology is used by the target system (e.g., Oracle, Microsoft SQL Server, other)?": "Microsoft SQL Server 2019 Enterprise Edition, Always On availability group on the cluster SQLCL-PRD02, collation Latin1_General_CI_AS.",
+        "Is there a separate instance of the target system for each country or business unit?": "No. There is a single instance shared by the three shipyards (La Spezia, Livorno, Genova). The shipyard is an attribute of the user (PFS_USERS.YARD_CODE with values SP, LI, GE).",
+        "Are there currently any relevant activities or projects ongoing that could impact the IGA integration for this target system?": "Yes. A migration of the portal to version 5.0 is planned for Q3 2027; the vendor said the table structure of PFS_USERS will stay the same but a new column for MFA will be added. We have no detailed schedule yet.",
+        "Is it necessary to create user records in the local database in order to grant access to the application?": "Yes. Every user, internal or external, must have a record in PFS_USERS to log in; without the record the login is refused even for AD users.",
+        "What is the key/username that must be used to uniquely identify users in the local database?": "USERNAME in PFS_USERS, unique and case-insensitive. For employees it is the AD sAMAccountName (e.g. mrossi). For externals it is the supplier VAT number followed by a progressive number, e.g. 01234567890-01.",
+        "Is it possible to create more than one record in the local database for the same user (e.g., multiple profiles or accounts)?": "No. The unique constraint on USERNAME prevents duplicates; a person working for two suppliers gets two different usernames (one per supplier VAT number), which we treat as two different external accounts.",
+        "Which attributes must be specified in the user record in the local database, and for each attribute, is it mandatory or optional?": "Mandatory: USERNAME, FIRST_NAME, LAST_NAME, EMAIL, USER_TYPE (INT for employees, EXT for externals), STATUS, CREATED_ON. Mandatory only for externals: SUPPLIER_VAT and SUPPLIER_NAME. Optional: PHONE, YARD_CODE, COST_CENTER (employees only), VALID_UNTIL (end of contract for externals), LAST_LOGIN (written by the application, read-only for IGA).",
+        "Is there a specific attribute in the user record that represents the user status, and which status values are possible?": "Yes, STATUS. Values: A = active, S = suspended (temporary block, e.g. supplier audit), D = disabled. The application also blocks login automatically when VALID_UNTIL is in the past, without changing STATUS.",
+        "Is there a basic security group in Active Directory that is required to allow access to the application?": "No. There is no AD group required; access depends only on the record in PFS_USERS.",
+        "Is user profiling (e.g., roles, permissions) managed directly in the local database?": "Yes, completely in the database through roles.",
+        "Is there a separate table in the database dedicated to access rights/permissions?": "Yes, PFS_ROLES.",
+        "Which attributes are present in the access‑rights table in the database (e.g., code, description, type, scope)?": "PFS_ROLES has ROLE_CODE (primary key), ROLE_NAME, ROLE_DESC, ROLE_SCOPE (INT, EXT or ALL to say which user type may receive it) and IS_PRIVILEGED (Y/N).",
+        "Is there a specific naming convention (nomenclature) used for access rights in the database?": "Yes: PFS_<AREA>_<FUNCTION>, for example PFS_PURCH_BUYER, PFS_QUAL_INSPECTOR, PFS_SUPP_VIEWER, PFS_ADMIN_SYS.",
+        "Is there a user‑friendly description stored in the database for each access right?": "Partially. ROLE_DESC is filled for all 18 roles but for about half of them it is a technical text written by the vendor; the Purchasing office should rewrite them, but I'm not sure who will do it.",
+        "Is profiling in the database managed via specific attributes on the user table, or via a separate table that manages assignments between access rights and users?": "Through a separate assignment table, PFS_USER_ROLES (USERNAME, ROLE_CODE, ASSIGNED_ON, ASSIGNED_BY), primary key USERNAME + ROLE_CODE, foreign keys to PFS_USERS and PFS_ROLES. A user can have several roles.",
+        "Are the same profiles/access‑rights structures used across the different instances of the target system?": "Yes, PROD and TEST have the same 18 roles. DEV has some extra test roles with prefix PFS_TST_ which must be ignored.",
+        "Is access to the application allowed to both employees and external users, or only to employees?": "Both. About 450 employees (Purchasing, Quality, Planning, Finance) and about 2,300 external users from roughly 600 suppliers and subcontractors.",
+        "Are there internal departments/areas that mostly or exclusively have access to the system, or that have access with specific privileged profiles?": "Purchasing has the buyer roles (PFS_PURCH_BUYER, PFS_PURCH_MANAGER); Quality has PFS_QUAL_INSPECTOR. The privileged role PFS_ADMIN_SYS is reserved to the 3 people of the IT application team.",
+        "Are there internal departments/areas that must not have access to the system, or that must not receive certain access profiles?": "External users must never receive roles with ROLE_SCOPE = INT or IS_PRIVILEGED = Y. Employees of HR and of the shipyard production departments must not have access at all.",
+        "How does the current process work when a user needs to obtain access to the application for the first time?": "Employees: the manager opens a ServiceNow request (catalog item 'PFS access'), the IT application team creates the user in PFS_USERS and assigns the roles by SQL script. Externals: the buyer responsible for the supplier sends an e-mail with the supplier's staff list to the application team, who create the accounts and send the initial password by e-mail. It takes 2-5 working days.",
+        "How does the current process work for changes to existing accounts (e.g., role changes, department changes, profile updates)?": "Changes go through the same ServiceNow item and are applied manually by the application team. There is no automatic update when an employee changes department, so old roles often remain.",
+        "What happens to access rights and profiles when a user is disabled or terminated in the system?": "For employees, when the AD account is disabled the PFS record stays active until someone notices; we do a manual check every six months. For externals, the buyer should ask for disabling at the end of the contract, otherwise VALID_UNTIL blocks the login. Roles are not removed on disabling, records are never deleted (kept 10 years for audit).",
+        "Are there any Segregation of Duties (SoD) rules or constraints defined among the access rights/profiles?": "Yes, two rules: PFS_PURCH_BUYER and PFS_PURCH_APPROVER cannot be held by the same person; PFS_QUAL_INSPECTOR cannot be combined with any PFS_SUPP_* role. Today these are checked only manually at the yearly audit.",
+        "Are there any customizations or particular/critical scenarios that we should consider for this target system?": "Externals change suppliers often: when a person moves to another supplier, a new username is created and the old one must be disabled. Also, the initial password for externals is generated by the application through the stored procedure dbo.usp_PFS_ResetPassword, which sends the e-mail; IGA must call it instead of writing PWD_HASH.",
+        "Will a dedicated service account be created for the database connector with read/write permissions, and what are the expected privileges for this account?": "Yes. We will create the SQL login svc_iga_pfs (SQL authentication, password in CyberArk) on PROD and TEST. Privileges: SELECT on PFS_USERS, PFS_ROLES, PFS_USER_ROLES; INSERT and UPDATE on PFS_USERS (except PWD_HASH and LAST_LOGIN, via column-level DENY); INSERT and DELETE on PFS_USER_ROLES; EXECUTE on dbo.usp_PFS_ResetPassword. No DELETE on PFS_USERS."
+      },
+      "completeness_score": 100.0,
+      "criticality_score": null,
+      "suggested_criticality": 28.75,
+      "answer_review": {
+        "reviewed_at": "2026-12-02T14:50:05+00:00",
+        "items": [
+          {
+            "question": "Is the target system deployed on‑premises?",
+            "answer": "Yes. The Supplier and Subcontractor Portal (PFS) is hosted on-premises in the La Spezia data center, on two Windows Server 2022 application servers (PFS-APP01, PFS-APP02) behind an F5 load balancer, with the database on the SQL Server cluster SQLCL-PRD02.",
+            "status": "clear",
+            "reason": "",
+            "follow_up": "",
+            "asked": [
+              "deployed on‑premises"
+            ],
+            "missing": [],
+            "evidence": ""
+          },
+          {
+            "question": "Where is the target system located in the network (e.g., LAN, Secure Zone, DMZ)?",
+            "answer": "The application servers are in the DMZ because external suppliers reach the portal from the Internet (https://fornitori.cantieritirreno.example). The database cluster is in the Secure Zone; only the application servers and the IGA job server will be allowed to reach SQL Server on TCP 1433.",
+            "status": "clear",
+            "reason": "",
+            "follow_up": "",
+            "asked": [
+              "located in the network"
+            ],
+            "missing": [],
+            "evidence": ""
+          },
+          {
+            "question": "Does the target system use a local database as its primary authentication mechanism?",
+            "answer": "Partly. Internal employees log in with Active Directory credentials through Kerberos/Windows authentication. External users (supplier staff) authenticate against the local database: passwords are stored as salted hashes in PFS_USERS.PWD_HASH. So the local database is the primary authentication mechanism only for externals.",
+            "status": "clear",
+            "reason": "",
+            "follow_up": "",
+            "asked": [
+              "use a local database as its primary authentication mechanism"
+            ],
+            "missing": [],
+            "evidence": ""
+          },
+          {
+            "question": "Does the target system use a database (e.g., SQL) as its authorization system?",
+            "answer": "Yes. All authorization is in SQL Server: roles are in the table PFS_ROLES and assigned to users in PFS_USER_ROLES. The application does not read any AD group for authorization.",
+            "status": "clear",
+            "reason": "",
+            "follow_up": "",
+            "asked": [
+              "use a database (e.g., SQL) as its authorization system"
+            ],
+            "missing": [],
+            "evidence": ""
+          },
+          {
+            "question": "Is the target system available only in the PROD environment, or are there additional environments (e.g., DEV, TEST, UAT)?",
+            "answer": "There are three environments: PROD (database PFS_PRD on SQLCL-PRD02), TEST (PFS_TST on SQLTST01) and DEV (PFS_DEV on SQLDEV01). TEST is refreshed from PROD every quarter with anonymised e-mails. The IGA integration must be configured on TEST first and then on PROD; DEV is out of scope.",
+            "status": "clear",
+            "reason": "",
+            "follow_up": "",
+            "asked": [
+              "available only in the PROD environment",
+              "additional environments"
+            ],
+            "missing": [],
+            "evidence": ""
+          },
+          {
+            "question": "Which database technology is used by the target system (e.g., Oracle, Microsoft SQL Server, other)?",
+            "answer": "Microsoft SQL Server 2019 Enterprise Edition, Always On availability group on the cluster SQLCL-PRD02, collation Latin1_General_CI_AS.",
+            "status": "clear",
+            "reason": "",
+            "follow_up": "",
+            "asked": [
+              "Which database technology is used"
+            ],
+            "missing": [],
+            "evidence": ""
+          },
+          {
+            "question": "Is there a separate instance of the target system for each country or business unit?",
+            "answer": "No. There is a single instance shared by the three shipyards (La Spezia, Livorno, Genova). The shipyard is an attribute of the user (PFS_USERS.YARD_CODE with values SP, LI, GE).",
+            "status": "clear",
+            "reason": "",
+            "follow_up": "",
+            "asked": [
+              "a separate instance of the target system for each country or business unit"
+            ],
+            "missing": [],
+            "evidence": ""
+          },
+          {
+            "question": "Are there currently any relevant activities or projects ongoing that could impact the IGA integration for this target system?",
+            "answer": "Yes. A migration of the portal to version 5.0 is planned for Q3 2027; the vendor said the table structure of PFS_USERS will stay the same but a new column for MFA will be added. We have no detailed schedule yet.",
+            "status": "partial",
+            "reason": "The answer mentions an ongoing migration but does not clearly state that it could impact the IGA integration, and it says the schedule is not detailed yet.",
+            "follow_up": "Are there any ongoing activities or projects that could impact the IGA integration?",
+            "asked": [
+              "relevant activities or projects ongoing",
+              "could impact the IGA integration"
+            ],
+            "missing": [
+              "could impact the IGA integration"
+            ],
+            "evidence": "\"We have no detailed schedule yet.\""
+          },
+          {
+            "question": "Is it necessary to create user records in the local database in order to grant access to the application?",
+            "answer": "Yes. Every user, internal or external, must have a record in PFS_USERS to log in; without the record the login is refused even for AD users.",
+            "status": "clear",
+            "reason": "",
+            "follow_up": "",
+            "asked": [
+              "create user records in the local database",
+              "grant access to the application"
+            ],
+            "missing": [],
+            "evidence": ""
+          },
+          {
+            "question": "What is the key/username that must be used to uniquely identify users in the local database?",
+            "answer": "USERNAME in PFS_USERS, unique and case-insensitive. For employees it is the AD sAMAccountName (e.g. mrossi). For externals it is the supplier VAT number followed by a progressive number, e.g. 01234567890-01.",
+            "status": "clear",
+            "reason": "",
+            "follow_up": "",
+            "asked": [
+              "key/username",
+              "uniquely identify users in the local database"
+            ],
+            "missing": [],
+            "evidence": ""
+          },
+          {
+            "question": "Is it possible to create more than one record in the local database for the same user (e.g., multiple profiles or accounts)?",
+            "answer": "No. The unique constraint on USERNAME prevents duplicates; a person working for two suppliers gets two different usernames (one per supplier VAT number), which we treat as two different external accounts.",
+            "status": "clear",
+            "reason": "",
+            "follow_up": "",
+            "asked": [
+              "possible to create more than one record in the local database for the same user"
+            ],
+            "missing": [],
+            "evidence": ""
+          },
+          {
+            "question": "Which attributes must be specified in the user record in the local database, and for each attribute, is it mandatory or optional?",
+            "answer": "Mandatory: USERNAME, FIRST_NAME, LAST_NAME, EMAIL, USER_TYPE (INT for employees, EXT for externals), STATUS, CREATED_ON. Mandatory only for externals: SUPPLIER_VAT and SUPPLIER_NAME. Optional: PHONE, YARD_CODE, COST_CENTER (employees only), VALID_UNTIL (end of contract for externals), LAST_LOGIN (written by the application, read-only for IGA).",
+            "status": "clear",
+            "reason": "",
+            "follow_up": "",
+            "asked": [
+              "Which attributes must be specified in the user record in the local database",
+              "for each attribute, is it mandatory or optional"
+            ],
+            "missing": [],
+            "evidence": ""
+          },
+          {
+            "question": "Is there a specific attribute in the user record that represents the user status, and which status values are possible?",
+            "answer": "Yes, STATUS. Values: A = active, S = suspended (temporary block, e.g. supplier audit), D = disabled. The application also blocks login automatically when VALID_UNTIL is in the past, without changing STATUS.",
+            "status": "clear",
+            "reason": "",
+            "follow_up": "",
+            "asked": [
+              "specific attribute in the user record that represents the user status",
+              "which status values are possible"
+            ],
+            "missing": [],
+            "evidence": ""
+          },
+          {
+            "question": "Is there a basic security group in Active Directory that is required to allow access to the application?",
+            "answer": "No. There is no AD group required; access depends only on the record in PFS_USERS.",
+            "status": "clear",
+            "reason": "",
+            "follow_up": "",
+            "asked": [
+              "basic security group in Active Directory",
+              "required to allow access to the application"
+            ],
+            "missing": [],
+            "evidence": ""
+          },
+          {
+            "question": "Is user profiling (e.g., roles, permissions) managed directly in the local database?",
+            "answer": "Yes, completely in the database through roles.",
+            "status": "clear",
+            "reason": "",
+            "follow_up": "",
+            "asked": [
+              "user profiling",
+              "managed directly in the local database"
+            ],
+            "missing": [],
+            "evidence": ""
+          },
+          {
+            "question": "Is there a separate table in the database dedicated to access rights/permissions?",
+            "answer": "Yes, PFS_ROLES.",
+            "status": "clear",
+            "reason": "",
+            "follow_up": "",
+            "asked": [
+              "separate table in the database dedicated to access rights/permissions"
+            ],
+            "missing": [],
+            "evidence": ""
+          },
+          {
+            "question": "Which attributes are present in the access‑rights table in the database (e.g., code, description, type, scope)?",
+            "answer": "PFS_ROLES has ROLE_CODE (primary key), ROLE_NAME, ROLE_DESC, ROLE_SCOPE (INT, EXT or ALL to say which user type may receive it) and IS_PRIVILEGED (Y/N).",
+            "status": "clear",
+            "reason": "",
+            "follow_up": "",
+            "asked": [
+              "Which attributes are present in the access‑rights table in the database"
+            ],
+            "missing": [],
+            "evidence": ""
+          },
+          {
+            "question": "Is there a specific naming convention (nomenclature) used for access rights in the database?",
+            "answer": "Yes: PFS_<AREA>_<FUNCTION>, for example PFS_PURCH_BUYER, PFS_QUAL_INSPECTOR, PFS_SUPP_VIEWER, PFS_ADMIN_SYS.",
+            "status": "clear",
+            "reason": "",
+            "follow_up": "",
+            "asked": [
+              "specific naming convention (nomenclature) used for access rights in the database"
+            ],
+            "missing": [],
+            "evidence": ""
+          },
+          {
+            "question": "Is there a user‑friendly description stored in the database for each access right?",
+            "answer": "Partially. ROLE_DESC is filled for all 18 roles but for about half of them it is a technical text written by the vendor; the Purchasing office should rewrite them, but I'm not sure who will do it.",
+            "status": "partial",
+            "reason": "The answer says the description is only partially available and not consistent across roles.",
+            "follow_up": "Is there a user-friendly description stored in the database for each access right?",
+            "asked": [
+              "user‑friendly description stored in the database for each access right"
+            ],
+            "missing": [],
+            "evidence": "\"Partially.\""
+          },
+          {
+            "question": "Is profiling in the database managed via specific attributes on the user table, or via a separate table that manages assignments between access rights and users?",
+            "answer": "Through a separate assignment table, PFS_USER_ROLES (USERNAME, ROLE_CODE, ASSIGNED_ON, ASSIGNED_BY), primary key USERNAME + ROLE_CODE, foreign keys to PFS_USERS and PFS_ROLES. A user can have several roles.",
+            "status": "clear",
+            "reason": "",
+            "follow_up": "",
+            "asked": [
+              "specific attributes on the user table",
+              "a separate table that manages assignments between access rights and users"
+            ],
+            "missing": [],
+            "evidence": ""
+          },
+          {
+            "question": "Are the same profiles/access‑rights structures used across the different instances of the target system?",
+            "answer": "Yes, PROD and TEST have the same 18 roles. DEV has some extra test roles with prefix PFS_TST_ which must be ignored.",
+            "status": "clear",
+            "reason": "",
+            "follow_up": "",
+            "asked": [
+              "same profiles/access‑rights structures used across the different instances of the target system"
+            ],
+            "missing": [],
+            "evidence": ""
+          },
+          {
+            "question": "Is access to the application allowed to both employees and external users, or only to employees?",
+            "answer": "Both. About 450 employees (Purchasing, Quality, Planning, Finance) and about 2,300 external users from roughly 600 suppliers and subcontractors.",
+            "status": "clear",
+            "reason": "",
+            "follow_up": "",
+            "asked": [
+              "access to the application allowed to both employees and external users",
+              "only to employees"
+            ],
+            "missing": [],
+            "evidence": ""
+          },
+          {
+            "question": "Are there internal departments/areas that mostly or exclusively have access to the system, or that have access with specific privileged profiles?",
+            "answer": "Purchasing has the buyer roles (PFS_PURCH_BUYER, PFS_PURCH_MANAGER); Quality has PFS_QUAL_INSPECTOR. The privileged role PFS_ADMIN_SYS is reserved to the 3 people of the IT application team.",
+            "status": "clear",
+            "reason": "",
+            "follow_up": "",
+            "asked": [
+              "internal departments/areas that mostly or exclusively have access to the system",
+              "access with specific privileged profiles"
+            ],
+            "missing": [],
+            "evidence": ""
+          },
+          {
+            "question": "Are there internal departments/areas that must not have access to the system, or that must not receive certain access profiles?",
+            "answer": "External users must never receive roles with ROLE_SCOPE = INT or IS_PRIVILEGED = Y. Employees of HR and of the shipyard production departments must not have access at all.",
+            "status": "clear",
+            "reason": "",
+            "follow_up": "",
+            "asked": [
+              "internal departments/areas that must not have access to the system",
+              "must not receive certain access profiles"
+            ],
+            "missing": [],
+            "evidence": ""
+          },
+          {
+            "question": "How does the current process work when a user needs to obtain access to the application for the first time?",
+            "answer": "Employees: the manager opens a ServiceNow request (catalog item 'PFS access'), the IT application team creates the user in PFS_USERS and assigns the roles by SQL script. Externals: the buyer responsible for the supplier sends an e-mail with the supplier's staff list to the application team, who create the accounts and send the initial password by e-mail. It takes 2-5 working days.",
+            "status": "clear",
+            "reason": "",
+            "follow_up": "",
+            "asked": [
+              "current process work when a user needs to obtain access to the application for the first time"
+            ],
+            "missing": [],
+            "evidence": ""
+          },
+          {
+            "question": "How does the current process work for changes to existing accounts (e.g., role changes, department changes, profile updates)?",
+            "answer": "Changes go through the same ServiceNow item and are applied manually by the application team. There is no automatic update when an employee changes department, so old roles often remain.",
+            "status": "clear",
+            "reason": "",
+            "follow_up": "",
+            "asked": [
+              "current process work for changes to existing accounts"
+            ],
+            "missing": [],
+            "evidence": ""
+          },
+          {
+            "question": "What happens to access rights and profiles when a user is disabled or terminated in the system?",
+            "answer": "For employees, when the AD account is disabled the PFS record stays active until someone notices; we do a manual check every six months. For externals, the buyer should ask for disabling at the end of the contract, otherwise VALID_UNTIL blocks the login. Roles are not removed on disabling, records are never deleted (kept 10 years for audit).",
+            "status": "clear",
+            "reason": "",
+            "follow_up": "",
+            "asked": [
+              "What happens to access rights and profiles when a user is disabled or terminated in the system"
+            ],
+            "missing": [],
+            "evidence": ""
+          },
+          {
+            "question": "Are there any Segregation of Duties (SoD) rules or constraints defined among the access rights/profiles?",
+            "answer": "Yes, two rules: PFS_PURCH_BUYER and PFS_PURCH_APPROVER cannot be held by the same person; PFS_QUAL_INSPECTOR cannot be combined with any PFS_SUPP_* role. Today these are checked only manually at the yearly audit.",
+            "status": "clear",
+            "reason": "",
+            "follow_up": "",
+            "asked": [
+              "Segregation of Duties (SoD) rules or constraints defined among the access rights/profiles"
+            ],
+            "missing": [],
+            "evidence": ""
+          },
+          {
+            "question": "Are there any customizations or particular/critical scenarios that we should consider for this target system?",
+            "answer": "Externals change suppliers often: when a person moves to another supplier, a new username is created and the old one must be disabled. Also, the initial password for externals is generated by the application through the stored procedure dbo.usp_PFS_ResetPassword, which sends the e-mail; IGA must call it instead of writing PWD_HASH.",
+            "status": "clear",
+            "reason": "",
+            "follow_up": "",
+            "asked": [
+              "customizations or particular/critical scenarios",
+              "we should consider for this target system"
+            ],
+            "missing": [],
+            "evidence": ""
+          },
+          {
+            "question": "Will a dedicated service account be created for the database connector with read/write permissions, and what are the expected privileges for this account?",
+            "answer": "Yes. We will create the SQL login svc_iga_pfs (SQL authentication, password in CyberArk) on PROD and TEST. Privileges: SELECT on PFS_USERS, PFS_ROLES, PFS_USER_ROLES; INSERT and UPDATE on PFS_USERS (except PWD_HASH and LAST_LOGIN, via column-level DENY); INSERT and DELETE on PFS_USER_ROLES; EXECUTE on dbo.usp_PFS_ResetPassword. No DELETE on PFS_USERS.",
+            "status": "clear",
+            "reason": "",
+            "follow_up": "",
+            "asked": [
+              "dedicated service account",
+              "the database connector",
+              "read/write permissions",
+              "expected privileges for this account"
+            ],
+            "missing": [],
+            "evidence": ""
+          }
+        ]
+      },
+      "created_at": "2026-12-02T14:47:17"
+    },
+    {
+      "company": "Farmaceutica Lario",
+      "target_system": "LIMS Qualità (Oracle)",
+      "system_type": "Target DB",
+      "collected_data_original": {
+        "Is user profiling (e.g., roles, permissions) managed directly in the local database?": "Sì, profili e permessi sono interamente nel DB: PROFILES contiene circa 45 profili e USER_PROFILES le assegnazioni. Non c'è alcuna integrazione con AD per i permessi, solo per il login.",
+        "Is there a user‑friendly description stored in the database for each access right?": "Sì, c'è il campo PROFILES.DESCR, ma è compilato con sigle tecniche (es. QC_REV_L2). La descrizione business di ogni profilo può essere fornita in un Excel preparato dal responsabile qualità.",
+        "Are the same profiles/access‑rights structures used across the different instances of the target system?": "Sì, le due istanze usano gli stessi profili; l’istanza di Lecco ha in più tre profili per il laboratorio microbiologico (QC_MICRO_*).",
+        "Will a dedicated service account be created for the database connector with read/write permissions, and what are the expected privileges for this account?": "Sì, sarà creato un utente Oracle dedicato IGA_CONN per il connettore database, con privilegi di SELECT su tutto lo schema LIMS_SEC e privilegi di INSERT/UPDATE solo su USERS e USER_PROFILES; nessun privilegio DELETE e nessun privilegio DDL."
+      },
+      "collected_data_english": {
+        "Is user profiling (e.g., roles, permissions) managed directly in the local database?": "Yes, profiles and permissions are entirely stored in the database: PROFILES contains approximately 45 profiles and USER_PROFILES contains the assignments. There is no integration with AD for permissions, only for login.",
+        "Is there a user‑friendly description stored in the database for each access right?": "Yes, there is the PROFILES.DESCR field, but it is populated with technical codes (e.g., QC_REV_L2). The business description of each profile can be provided in an Excel file prepared by the Quality Manager.",
+        "Are the same profiles/access‑rights structures used across the different instances of the target system?": "Yes, the two instances use the same profiles; the Lecco instance additionally has three profiles for the microbiology laboratory (QC_MICRO_*).",
+        "Will a dedicated service account be created for the database connector with read/write permissions, and what are the expected privileges for this account?": "Yes, a dedicated Oracle user named IGA_CONN will be created for the database connector, with SELECT privileges on the entire LIMS_SEC schema and INSERT/UPDATE privileges only on USERS and USER_PROFILES; no DELETE privileges and no DDL privileges."
+      },
+      "completeness_score": 100.0,
+      "criticality_score": null,
+      "suggested_criticality": 15.0,
+      "answer_review": {
+        "reviewed_at": "2026-12-02T14:41:40+00:00",
+        "items": [
+          {
+            "question": "Is user profiling (e.g., roles, permissions) managed directly in the local database?",
+            "answer": "Yes, profiles and permissions are entirely stored in the database: PROFILES contains approximately 45 profiles and USER_PROFILES contains the assignments. There is no integration with AD for permissions, only for login.",
+            "status": "clear",
+            "reason": "",
+            "follow_up": "",
+            "asked": [
+              "user profiling",
+              "roles, permissions",
+              "managed directly in the local database"
+            ],
+            "missing": [],
+            "evidence": ""
+          },
+          {
+            "question": "Is there a user‑friendly description stored in the database for each access right?",
+            "answer": "Yes, there is the PROFILES.DESCR field, but it is populated with technical codes (e.g., QC_REV_L2). The business description of each profile can be provided in an Excel file prepared by the Quality Manager.",
+            "status": "partial",
+            "reason": "The answer says the database field contains technical codes, not a user-friendly description.",
+            "follow_up": "Can you confirm whether a user-friendly description for each access right is stored in the database?",
+            "asked": [
+              "a user-friendly description",
+              "stored in the database",
+              "for each access right"
+            ],
+            "missing": [
+              "a user-friendly description"
+            ],
+            "evidence": "\"PROFILES.DESCR field, but it is populated with technical codes\""
+          },
+          {
+            "question": "Are the same profiles/access‑rights structures used across the different instances of the target system?",
+            "answer": "Yes, the two instances use the same profiles; the Lecco instance additionally has three profiles for the microbiology laboratory (QC_MICRO_*).",
+            "status": "clear",
+            "reason": "",
+            "follow_up": "",
+            "asked": [
+              "the same profiles/access-rights structures",
+              "used across the different instances of the target system"
+            ],
+            "missing": [],
+            "evidence": ""
+          },
+          {
+            "question": "Will a dedicated service account be created for the database connector with read/write permissions, and what are the expected privileges for this account?",
+            "answer": "Yes, a dedicated Oracle user named IGA_CONN will be created for the database connector, with SELECT privileges on the entire LIMS_SEC schema and INSERT/UPDATE privileges only on USERS and USER_PROFILES; no DELETE privileges and no DDL privileges.",
+            "status": "clear",
+            "reason": "",
+            "follow_up": "",
+            "asked": [
+              "a dedicated service account",
+              "for the database connector",
+              "read/write permissions",
+              "expected privileges for this account"
+            ],
+            "missing": [],
+            "evidence": ""
+          }
+        ]
+      },
+      "created_at": "2026-12-02T13:51:57"
+    },
+    {
+      "company": "Logistica Nord",
+      "target_system": "OpenLDAP partner portal",
+      "system_type": "LDAP",
+      "collected_data_original": {
+        "Which environments are available for the LDAP directory (e.g., PROD only, or also DEV/TEST/UAT)?": "Abbiamo PROD e un ambiente TEST su una replica separata (ldap-test.logisticanord.it). Non esiste un DEV.",
+        "Which bind DN (service account) will be used by the IGA platform, and what permissions does it have (read, write, create, delete)?": "Creeremo cn=svc-iga,ou=ServiceAccounts,dc=logisticanord,dc=it. Avrà lettura su tutto l'albero, scrittura e creazione sotto ou=Partners e ou=Groups; la cancellazione non è concessa, gli account si disabilitano soltanto.",
+        " How is the user lifecycle managed at the attribute level (e.g., nsAccountLock, pwdAccountLockedTime, operational attributes for disabling)?": "Usiamo l'overlay ppolicy: per disabilitare impostiamo pwdAccountLockedTime a 000001010000Z (blocco permanente) e un attributo custom lnStatus con valori active, suspended, terminated. Dopo 90 giorni da terminated l'entry viene spostata in ou=Archived.",
+        " Which attributes are mandatory and which are optional for user provisioning?": "Obbligatori: uid, cn, sn, givenName, mail, o (ragione sociale del partner) e lnStatus. Opzionali: telephoneNumber, title, departmentNumber, preferredLanguage e manager.",
+        " How are user entries managed with respect to organizational attributes (e.g., o, ou, departmentNumber) for subtree placement or group membership?": "Ogni partner ha un subtree ou=<codice partner>,ou=Partners; l'attributo o determina il subtree di destinazione. departmentNumber non guida il posizionamento ma l'appartenenza: un gruppo dinamico per reparto raccoglie gli utenti con lo stesso departmentNumber.",
+        " What is the approximate number of groups defined, and are meaningful descriptions (e.g., description attribute) available?": "Circa 140 gruppi, di cui 25 dinamici. Solo una quarantina ha un attributo description compilato, gli altri hanno solo il cn.",
+        "Are there connection limits, rate-limiting policies, or size/time limits configured on the LDAP server that may impact bulk operations?": "Sì: sizelimit 2000 e timelimit 60 secondi per i client non amministrativi, massimo 50 connessioni concorrenti per account. Per l'account IGA possiamo alzare il sizelimit a unlimited, ma le operazioni massive vanno fatte di notte tra le 22 e le 6."
+      },
+      "collected_data_english": {
+        "Which environments are available for the LDAP directory (e.g., PROD only, or also DEV/TEST/UAT)?": "We have PROD and a TEST environment on a separate replica (ldap-test.logisticanord.it). There is no DEV.",
+        "Which bind DN (service account) will be used by the IGA platform, and what permissions does it have (read, write, create, delete)?": "We will create cn=svc-iga,ou=ServiceAccounts,dc=logisticanord,dc=it. It will have read access across the entire tree, and write and create permissions under ou=Partners and ou=Groups; deletion is not granted, accounts are only disabled.",
+        " How is the user lifecycle managed at the attribute level (e.g., nsAccountLock, pwdAccountLockedTime, operational attributes for disabling)?": "We use the ppolicy overlay: to disable an account we set pwdAccountLockedTime to 000001010000Z (permanent lock) and a custom attribute lnStatus with values active, suspended, terminated. After 90 days in terminated state, the entry is moved to ou=Archived.",
+        " Which attributes are mandatory and which are optional for user provisioning?": "Mandatory: uid, cn, sn, givenName, mail, o (partner legal name), and lnStatus. Optional: telephoneNumber, title, departmentNumber, preferredLanguage, and manager.",
+        " How are user entries managed with respect to organizational attributes (e.g., o, ou, departmentNumber) for subtree placement or group membership?": "Each partner has a subtree ou=<partner code>,ou=Partners; the o attribute determines the target subtree. departmentNumber does not drive placement but membership: a dynamic group per department collects users with the same departmentNumber.",
+        " What is the approximate number of groups defined, and are meaningful descriptions (e.g., description attribute) available?": "Approximately 140 groups, of which 25 are dynamic. Only about forty have a populated description attribute; the others have only cn.",
+        "Are there connection limits, rate-limiting policies, or size/time limits configured on the LDAP server that may impact bulk operations?": "Yes: sizelimit 2000 and timelimit 60 seconds for non-administrative clients, with a maximum of 50 concurrent connections per account. For the IGA account, we can increase the sizelimit to unlimited, but bulk operations must be run at night between 22:00 and 06:00."
+      },
+      "completeness_score": 100.0,
+      "criticality_score": null,
+      "suggested_criticality": 0.0,
+      "answer_review": {
+        "reviewed_at": "2026-12-02T14:41:37+00:00",
+        "items": [
+          {
+            "question": "Which environments are available for the LDAP directory (e.g., PROD only, or also DEV/TEST/UAT)?",
+            "answer": "We have PROD and a TEST environment on a separate replica (ldap-test.logisticanord.it). There is no DEV.",
+            "status": "clear",
+            "reason": "",
+            "follow_up": "",
+            "asked": [
+              "Which environments are available",
+              "PROD only",
+              "also DEV/TEST/UAT"
+            ],
+            "missing": [],
+            "evidence": ""
+          },
+          {
+            "question": "Which bind DN (service account) will be used by the IGA platform, and what permissions does it have (read, write, create, delete)?",
+            "answer": "We will create cn=svc-iga,ou=ServiceAccounts,dc=logisticanord,dc=it. It will have read access across the entire tree, and write and create permissions under ou=Partners and ou=Groups; deletion is not granted, accounts are only disabled.",
+            "status": "clear",
+            "reason": "",
+            "follow_up": "",
+            "asked": [
+              "Which bind DN (service account)",
+              "what permissions does it have (read, write, create, delete)"
+            ],
+            "missing": [],
+            "evidence": ""
+          },
+          {
+            "question": "How is the user lifecycle managed at the attribute level (e.g., nsAccountLock, pwdAccountLockedTime, operational attributes for disabling)?",
+            "answer": "We use the ppolicy overlay: to disable an account we set pwdAccountLockedTime to 000001010000Z (permanent lock) and a custom attribute lnStatus with values active, suspended, terminated. After 90 days in terminated state, the entry is moved to ou=Archived.",
+            "status": "clear",
+            "reason": "",
+            "follow_up": "",
+            "asked": [
+              "How is the user lifecycle managed",
+              "at the attribute level",
+              "operational attributes for disabling"
+            ],
+            "missing": [],
+            "evidence": ""
+          },
+          {
+            "question": "Which attributes are mandatory and which are optional for user provisioning?",
+            "answer": "Mandatory: uid, cn, sn, givenName, mail, o (partner legal name), and lnStatus. Optional: telephoneNumber, title, departmentNumber, preferredLanguage, and manager.",
+            "status": "clear",
+            "reason": "",
+            "follow_up": "",
+            "asked": [
+              "Which attributes are mandatory",
+              "which are optional",
+              "for user provisioning"
+            ],
+            "missing": [],
+            "evidence": ""
+          },
+          {
+            "question": "How are user entries managed with respect to organizational attributes (e.g., o, ou, departmentNumber) for subtree placement or group membership?",
+            "answer": "Each partner has a subtree ou=<partner code>,ou=Partners; the o attribute determines the target subtree. departmentNumber does not drive placement but membership: a dynamic group per department collects users with the same departmentNumber.",
+            "status": "clear",
+            "reason": "",
+            "follow_up": "",
+            "asked": [
+              "How are user entries managed with respect to organizational attributes",
+              "for subtree placement or group membership"
+            ],
+            "missing": [],
+            "evidence": ""
+          },
+          {
+            "question": "What is the approximate number of groups defined, and are meaningful descriptions (e.g., description attribute) available?",
+            "answer": "Approximately 140 groups, of which 25 are dynamic. Only about forty have a populated description attribute; the others have only cn.",
+            "status": "clear",
+            "reason": "",
+            "follow_up": "",
+            "asked": [
+              "What is the approximate number of groups defined",
+              "are meaningful descriptions available"
+            ],
+            "missing": [],
+            "evidence": ""
+          },
+          {
+            "question": "Are there connection limits, rate-limiting policies, or size/time limits configured on the LDAP server that may impact bulk operations?",
+            "answer": "Yes: sizelimit 2000 and timelimit 60 seconds for non-administrative clients, with a maximum of 50 concurrent connections per account. For the IGA account, we can increase the sizelimit to unlimited, but bulk operations must be run at night between 22:00 and 06:00.",
+            "status": "clear",
+            "reason": "",
+            "follow_up": "",
+            "asked": [
+              "Are there connection limits",
+              "rate-limiting policies",
+              "size/time limits configured on the LDAP server"
+            ],
+            "missing": [],
+            "evidence": ""
+          }
+        ]
+      },
+      "created_at": "2026-12-02T13:49:30"
+    },
+    {
+      "company": "Navalia Group",
+      "target_system": "SAP S/4HANA HCM",
+      "system_type": "SAP",
+      "collected_data_original": {
+        "What key/username should be used as the unique identifier for users in SAP , and which naming convention is expected?": "Usiamo il codice dipendente HR (PERNR, 8 cifre) come chiave univoca. Lo username SAP segue la convenzione N + cognome troncato a 7 caratteri + iniziale del nome, es. NROSSIM; in caso di omonimia aggiungiamo un progressivo numerico.",
+        "Is there a user‑friendly description maintained for each role in SAP ?": "Solo in parte: circa il 60% dei ruoli single ha una descrizione funzionale in italiano nel campo testo breve della PFCG. I ruoli compositi e quelli legacy del modulo PY non sono descritti; ci impegniamo a completarli entro il go-live.",
+        "Which environments exist for SAP (e.g., DEV, TEST, PROD), and how are they configured and aligned?": "Abbiamo tre ambienti: DEV (client 100), QAS (client 200) e PRD (client 300), in landscape a tre livelli con trasporti via TMS. QAS viene riallineato a PRD con una client copy ogni trimestre; DEV non contiene dati reali. Per l'integrazione IGA vorremmo partire da QAS e poi andare in PRD."
+      },
+      "collected_data_english": {
+        "What key/username should be used as the unique identifier for users in SAP , and which naming convention is expected?": "We use the HR employee code (PERNR, 8 digits) as the unique identifier. The SAP username follows the convention N + truncated surname to 7 characters + first initial, e.g. NROSSIM; in case of duplicate names, we add a numeric suffix.",
+        "Is there a user‑friendly description maintained for each role in SAP ?": "Only partially: about 60% of single roles have a functional description in Italian in the short text field of PFCG. Composite roles and legacy PY module roles are not described; we commit to completing them by go-live.",
+        "Which environments exist for SAP (e.g., DEV, TEST, PROD), and how are they configured and aligned?": "We have three environments: DEV (client 100), QAS (client 200), and PRD (client 300), in a three-tier landscape with transports via TMS. QAS is realigned with PRD through a client copy every quarter; DEV does not contain real data. For the IGA integration, we would like to start from QAS and then move to PRD."
+      },
+      "completeness_score": 100.0,
+      "criticality_score": null,
+      "suggested_criticality": 0.0,
+      "answer_review": {
+        "reviewed_at": "2026-12-02T14:41:33+00:00",
+        "items": [
+          {
+            "question": "What key/username should be used as the unique identifier for users in SAP , and which naming convention is expected?",
+            "answer": "We use the HR employee code (PERNR, 8 digits) as the unique identifier. The SAP username follows the convention N + truncated surname to 7 characters + first initial, e.g. NROSSIM; in case of duplicate names, we add a numeric suffix.",
+            "status": "clear",
+            "reason": "",
+            "follow_up": "",
+            "asked": [
+              "key/username",
+              "unique identifier for users",
+              "naming convention"
+            ],
+            "missing": [],
+            "evidence": ""
+          },
+          {
+            "question": "Is there a user‑friendly description maintained for each role in SAP ?",
+            "answer": "Only partially: about 60% of single roles have a functional description in Italian in the short text field of PFCG. Composite roles and legacy PY module roles are not described; we commit to completing them by go-live.",
+            "status": "clear",
+            "reason": "",
+            "follow_up": "",
+            "asked": [
+              "user-friendly description",
+              "for each role in SAP"
+            ],
+            "missing": [],
+            "evidence": ""
+          },
+          {
+            "question": "Which environments exist for SAP (e.g., DEV, TEST, PROD), and how are they configured and aligned?",
+            "answer": "We have three environments: DEV (client 100), QAS (client 200), and PRD (client 300), in a three-tier landscape with transports via TMS. QAS is realigned with PRD through a client copy every quarter; DEV does not contain real data. For the IGA integration, we would like to start from QAS and then move to PRD.",
+            "status": "clear",
+            "reason": "",
+            "follow_up": "",
+            "asked": [
+              "Which environments exist for SAP",
+              "how are they configured and aligned"
+            ],
+            "missing": [],
+            "evidence": ""
+          }
+        ]
+      },
+      "created_at": "2026-12-02T13:45:16"
+    },
+    {
+      "company": "Retail Italia",
+      "target_system": "Workforce Planner (SaaS turni negozi)",
+      "system_type": "Generic",
+      "collected_data_original": {
+        "Does the target system use internal authentication, external authentication (e.g., AD/LDAP/IdP/SSO), or a combination of both?": "Gli store manager e gli area manager entrano con SSO SAML tramite Entra ID; gli addetti di negozio, che non hanno un account aziendale, usano credenziali interne del SaaS con PIN.",
+        "Which integration modes and interfaces are available or preferred for this target system (e.g., standard connector, direct DB access, REST APIs, SCIM, file‑based)?": "API REST del fornitore con OAuth2 client credentials, come modalità preferita. SCIM non è supportato. Fallback: file CSV caricato via SFTP ogni notte. Nessun accesso diretto al database.",
+        "Which key user attributes are stored and managed in the target system that are relevant for IGA?": "employeeNumber (matricola), firstName, lastName, email aziendale se presente, storeCode, role, contractType (full/part time), hireDate, endDate e status",
+        "Is there a base role or default profile used to drive rule‑based account or entitlement assignment?": "Sì: ogni nuovo assunto di negozio riceve automaticamente il ruolo Addetto sul proprio storeCode. Gli altri ruoli si assegnano in base alla posizione HR (Capo reparto, Store manager, Area manager).",
+        "How are exceptions handled when multiple roles are assigned to the same user and conflicts or overlaps may occur?": "Il SaaS permette un solo ruolo per negozio: se un utente lavora su due negozi ha due assegnazioni distinte. In caso di conflitto vale il ruolo più alto della posizione HR; le eccezioni temporanee (es. sostituzioni estive) le approva l'area manager e scadono a fine periodo.",
+        "Is there a defined naming convention for user accounts on the target system, and how is it structured?": "Sì: per gli addetti lo username è la matricola con prefisso RI (es. RI004512); per chi usa l'SSO lo username coincide con l'UPN aziendale nome.cognome@retailitalia.it."
+      },
+      "collected_data_english": {
+        "Does the target system use internal authentication, external authentication (e.g., AD/LDAP/IdP/SSO), or a combination of both?": "Store managers and area managers authenticate via SAML SSO through Entra ID; store associates, who do not have a corporate account, use internal SaaS credentials with a PIN.",
+        "Which integration modes and interfaces are available or preferred for this target system (e.g., standard connector, direct DB access, REST APIs, SCIM, file‑based)?": "Vendor REST APIs with OAuth2 client credentials are the preferred integration mode. SCIM is not supported. Fallback: CSV file uploaded via SFTP every night. No direct database access.",
+        "Which key user attributes are stored and managed in the target system that are relevant for IGA?": "employeeNumber, firstName, lastName, corporate email if available, storeCode, role, contractType (full time/part time), hireDate, endDate, and status",
+        "Is there a base role or default profile used to drive rule‑based account or entitlement assignment?": "Yes: every new store hire is automatically assigned the Associate role for their storeCode. Other roles are assigned based on the HR position (Department Manager, Store Manager, Area Manager).",
+        "How are exceptions handled when multiple roles are assigned to the same user and conflicts or overlaps may occur?": "The SaaS platform allows only one role per store: if a user works in two stores, they have two separate assignments. In case of conflict, the highest HR position role prevails; temporary exceptions (for example, summer replacements) are approved by the area manager and expire at the end of the period.",
+        "Is there a defined naming convention for user accounts on the target system, and how is it structured?": "Yes: for store associates, the username is the employee number with the RI prefix (e.g., RI004512); for users authenticating via SSO, the username matches the corporate UPN, firstname.lastname@retailitalia.it."
+      },
+      "completeness_score": 100.0,
+      "criticality_score": null,
+      "suggested_criticality": 0.0,
+      "answer_review": {
+        "reviewed_at": "2026-12-02T14:41:42+00:00",
+        "items": [
+          {
+            "question": "Does the target system use internal authentication, external authentication (e.g., AD/LDAP/IdP/SSO), or a combination of both?",
+            "answer": "Store managers and area managers authenticate via SAML SSO through Entra ID; store associates, who do not have a corporate account, use internal SaaS credentials with a PIN.",
+            "status": "clear",
+            "reason": "",
+            "follow_up": "",
+            "asked": [
+              "internal authentication",
+              "external authentication",
+              "a combination of both"
+            ],
+            "missing": [],
+            "evidence": ""
+          },
+          {
+            "question": "Which integration modes and interfaces are available or preferred for this target system (e.g., standard connector, direct DB access, REST APIs, SCIM, file‑based)?",
+            "answer": "Vendor REST APIs with OAuth2 client credentials are the preferred integration mode. SCIM is not supported. Fallback: CSV file uploaded via SFTP every night. No direct database access.",
+            "status": "clear",
+            "reason": "",
+            "follow_up": "",
+            "asked": [
+              "integration modes and interfaces are available or preferred",
+              "standard connector",
+              "direct DB access",
+              "REST APIs",
+              "SCIM",
+              "file-based"
+            ],
+            "missing": [],
+            "evidence": ""
+          },
+          {
+            "question": "Which key user attributes are stored and managed in the target system that are relevant for IGA?",
+            "answer": "employeeNumber, firstName, lastName, corporate email if available, storeCode, role, contractType (full time/part time), hireDate, endDate, and status",
+            "status": "clear",
+            "reason": "",
+            "follow_up": "",
+            "asked": [
+              "key user attributes are stored and managed",
+              "relevant for IGA"
+            ],
+            "missing": [],
+            "evidence": ""
+          },
+          {
+            "question": "Is there a base role or default profile used to drive rule‑based account or entitlement assignment?",
+            "answer": "Yes: every new store hire is automatically assigned the Associate role for their storeCode. Other roles are assigned based on the HR position (Department Manager, Store Manager, Area Manager).",
+            "status": "clear",
+            "reason": "",
+            "follow_up": "",
+            "asked": [
+              "base role or default profile",
+              "rule-based account or entitlement assignment"
+            ],
+            "missing": [],
+            "evidence": ""
+          },
+          {
+            "question": "How are exceptions handled when multiple roles are assigned to the same user and conflicts or overlaps may occur?",
+            "answer": "The SaaS platform allows only one role per store: if a user works in two stores, they have two separate assignments. In case of conflict, the highest HR position role prevails; temporary exceptions (for example, summer replacements) are approved by the area manager and expire at the end of the period.",
+            "status": "clear",
+            "reason": "",
+            "follow_up": "",
+            "asked": [
+              "exceptions handled",
+              "multiple roles are assigned to the same user",
+              "conflicts or overlaps may occur"
+            ],
+            "missing": [],
+            "evidence": ""
+          },
+          {
+            "question": "Is there a defined naming convention for user accounts on the target system, and how is it structured?",
+            "answer": "Yes: for store associates, the username is the employee number with the RI prefix (e.g., RI004512); for users authenticating via SSO, the username matches the corporate UPN, firstname.lastname@retailitalia.it.",
+            "status": "clear",
+            "reason": "",
+            "follow_up": "",
+            "asked": [
+              "defined naming convention for user accounts",
+              "how is it structured"
+            ],
+            "missing": [],
+            "evidence": ""
+          }
+        ]
+      },
+      "created_at": "2026-12-02T13:55:04"
+    }
+  ]
+}

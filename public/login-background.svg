@@ -1,0 +1,16 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1000" height="1000" viewBox="0 0 1000 1000" role="img" aria-label="Spike">
+  <defs>
+    <radialGradient id="bg" cx="50%" cy="46%" r="70%">
+      <stop offset="0" stop-color="#004a57"/>
+      <stop offset="1" stop-color="#01242b"/>
+    </radialGradient>
+  </defs>
+  <rect width="1000" height="1000" fill="url(#bg)"/>
+  <circle cx="500" cy="470" r="230" fill="none" stroke="#f1b901" stroke-opacity="0.14" stroke-width="2"/>
+  <g transform="translate(360 330) scale(1.4)">
+    <polygon fill="#F1B901" stroke="#F1B901" stroke-width="1" stroke-linejoin="round" points="132.5,26.5 148.5,27.5 161.5,47.5 160.5,51.5 129.5,91.5 130.5,95.5 161.5,137.5 161.5,196.5 158.5,199.5 152.5,199.5 149.5,195.5 142.5,144.5 106.5,115.5 86.5,126.5 72.5,127.5 9.5,127.5 0.5,117.5 2.5,114.5 6.5,113.5 73.5,104.5 125.5,49.5 127.5,46.5 126.5,44.5 82.5,36.5 74.5,30.5 74.5,27.5"/>
+    <circle fill="#F1B901" cx="179.7" cy="20.1" r="20.0"/>
+  </g>
+  <text x="500" y="790" text-anchor="middle" font-family="Segoe UI, system-ui, -apple-system, Roboto, sans-serif" font-size="44" font-weight="700" fill="#eaf2f3">Spike Onboarding</text>
+  <text x="500" y="836" text-anchor="middle" font-family="Segoe UI, system-ui, -apple-system, Roboto, sans-serif" font-size="24" font-weight="600" fill="#f1b901" letter-spacing="1">Reply</text>
+</svg>
