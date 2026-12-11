@@ -6,6 +6,7 @@ from sqlalchemy import create_engine
 from sqlalchemy.orm import Session
 
 import example_interviews as examples
+import seed_demo_interviews
 from models import OnboardingSession
 
 
@@ -18,6 +19,14 @@ class ExampleFileTests(TestCase):
             self.assertNotIn('thread_id', record)
             self.assertTrue(record['company'] and record['target_system'] and record['system_type'])
             self.assertTrue(record['collected_data_original'] or record['collected_data_english'])
+
+    def test_demo_seed_file_is_valid(self):
+        records = examples.load_examples(seed_demo_interviews.DEMO_FILE)
+        self.assertGreater(len(records), 0)
+        for record in records:
+            self.assertNotIn('owner', record)
+            self.assertNotIn('thread_id', record)
+            self.assertTrue(record['answer_review'])
 
 
 class ImportTests(TestCase):
@@ -64,3 +73,10 @@ class ImportTests(TestCase):
         session.owner = 'someone'
         record = examples.to_record(session)
         self.assertEqual(record, self.RECORD)
+
+    def test_round_trip_keeps_owner_answers_and_design_date(self):
+        record = dict(self.RECORD, owner_answers={'Q?': {'answer': 'B'}},
+                      design_generated_at='2026-12-03T10:00:00')
+        session = examples.from_record(record, OnboardingSession)
+        self.assertEqual(session.design_generated_at.year, 2026)
+        self.assertEqual(examples.to_record(session), record)

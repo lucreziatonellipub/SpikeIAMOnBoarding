@@ -151,6 +151,12 @@ python create_tables.py
 python seed.py
 ```
 
+Opzionale, per avere subito interviste da consultare in dashboard:
+
+```bash
+python seed_demo_interviews.py
+```
+
 ### 6. Avvia l'applicazione
 
 ```bash
@@ -231,6 +237,28 @@ cancella nulla):
 
 Con `--dry-run` mostra cosa verrebbe aggiunto senza scrivere. `export` rigenera il file dal
 DB locale, senza `owner` e `thread_id`.
+
+### Interviste demo (seed)
+
+`examples/demo_interviews.json` contiene le 8 interviste completate su 7 clienti usate
+per provare la dashboard, con dati inventati e revisione delle risposte già fatta: si
+possono provare subito criticità, filtri, pagina Clients e Solution Design. Per caricarle
+nel proprio DB (con Docker acceso):
+
+```powershell
+.\venv\Scripts\python.exe .\seed_demo_interviews.py --dry-run
+```
+
+```powershell
+.\venv\Scripts\python.exe .\seed_demo_interviews.py
+```
+
+Il primo mostra cosa verrebbe aggiunto, il secondo lo aggiunge. Aggiunge solo le
+interviste che mancano (stesso cliente e sistema), non modifica né cancella nulla e si
+può rilanciare. Aggiorna anche lo schema del DB, quindi funziona pure su un DB appena
+creato con `create_tables.py`. Le interviste compaiono in dashboard ma non nella
+cronologia chat di nessuno (il file non contiene utente né chat).
+`--export` rigenera il file dal proprio DB locale.
 
 ### Criticità delle interviste
 

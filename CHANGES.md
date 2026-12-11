@@ -14,6 +14,19 @@ In alternativa, prima di avviare:
 `migrate.py --check` mostra cosa manca senza scrivere. Nessun dato viene cancellato o
 sovrascritto; nei record esistenti le nuove colonne restano vuote. Nessuna dipendenza nuova.
 
+## Interviste demo (opzionale)
+
+Nuovo seed `seed_demo_interviews.py` con le 8 interviste completate di
+`examples/demo_interviews.json` (dati inventati, già revisionate):
+
+```powershell
+.\venv\Scripts\python.exe .\seed_demo_interviews.py
+```
+
+Aggiunge solo quelle che mancano, non modifica né cancella nulla; `--dry-run` mostra cosa
+aggiungerebbe. `example_interviews.py` ora accetta `--file` ed esporta anche risposte del
+system owner e data del Solution Design.
+
 ## Dashboard admin
 
 - **Overview** riorganizzata:
