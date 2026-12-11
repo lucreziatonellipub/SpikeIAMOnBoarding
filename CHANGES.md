@@ -1,4 +1,59 @@
-# Novità: criticità ibrida, Solution Design, stile Spike Reply
+# Novità: dashboard admin per clienti, filtri e azioni
+
+## Come aggiornare
+
+`git pull` e riavvio di chat e dashboard, con Docker (PostgreSQL) acceso: all'avvio
+vengono aggiunte le tre colonne nuove (`onboarding_sessions.owner_answers`,
+`onboarding_sessions.design_generated_at` e `onboarding_chat_checkpoint.updated_at`).
+In alternativa, prima di avviare:
+
+```powershell
+.\venv\Scripts\python.exe .\migrate.py
+```
+
+`migrate.py --check` mostra cosa manca senza scrivere. Nessun dato viene cancellato o
+sovrascritto; nei record esistenti le nuove colonne restano vuote. Nessuna dipendenza nuova.
+
+## Dashboard admin
+
+- **Overview** riorganizzata:
+  - contatori: clienti, sistemi (completati + in corso), critici, azioni da fare;
+  - pannello **Clients**: sistemi, connettori, criticità massima, punti da chiarire,
+    completezza, ultima attività e stato (*To review*, *Interview in progress*,
+    *Ready for design*, *Design generated*);
+  - riquadro **To do**: risposte da revisionare, criticità da confermare, risposte del
+    system owner, punti da chiarire, interview ferme, design non aggiornati;
+  - priority queue, connettori e interview recenti (anche quelle in corso);
+  - card affiancate sempre alla stessa altezza, elenchi paginati.
+- **Interviews**: ricerca e filtri (cliente, connettore, criticità, stato, azione da fare),
+  ordinamento, filtri nell'URL; cliente e connettore cliccabili; colonne *Last activity*
+  e *Solution Design*; stato *Stalled* per le interview ferme da 7 giorni (`STALLED_DAYS`).
+- **Dettaglio interview** apribile da ogni elenco (riga cliccabile) e con link diretto
+  (`?session=ID` / `?thread=ID`).
+- **Clients**: data dell'ultimo Solution Design, segnalato `outdated` se l'interview è
+  cambiata dopo; ricerca nell'URL.
+
+## API
+
+- `/api/sessions` e `/api/interviews/in-progress`: filtri `q`, `company`, `connector`,
+  `crit`, `todo`, `stalled`, `sort` (valori non validi: 400).
+- `/api/interviews/facets`: clienti e connettori per i filtri.
+- `/api/target-systems/overview`: in più clienti, azioni e interview in corso.
+
+## Altro
+
+- Chat: sfondo Spike nella pagina di login (`public/login-background.svg`) e avatar ricentrato.
+- **Risposte del system owner**: nel dettaglio di un'interview completata, per ogni punto
+  "To clarify" l'admin registra la risposta ottenuta dal system owner (colonna `owner_answers`).
+  La risposta originale resta salvata; la revisione delle risposte e il Solution Design usano
+  la nuova risposta, che corregge quella iniziale quando la contraddice. Dopo il salvataggio la
+  criticità suggerita si azzera finché non si rifà la revisione.
+- `migrate.py` e test nuovi (`tests/test_migrate.py`, filtri, clienti, date). Restano solo
+  i 2 errori già presenti in `test_document_flow`.
+
+---
+
+# Rilascio precedente: criticità ibrida, Solution Design, stile Spike Reply
 
 Recap delle modifiche di questo rilascio. Dettagli tecnici nel README
 (sezioni *Aggiornare dopo un `git pull`* e *Criticità delle interviste*).

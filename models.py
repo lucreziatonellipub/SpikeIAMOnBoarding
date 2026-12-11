@@ -47,6 +47,8 @@ class OnboardingSession(Base):
     system_type = Column(String)
     collected_data_original = Column(JSON)
     collected_data_english = Column(JSON)
+    # Follow-up answers collected by an admin, keyed by questionnaire question.
+    owner_answers = Column(JSON, nullable=True)
 
     # Punteggi dell'intervista; None indica che non sono ancora disponibili.
     completeness_score = Column(Numeric(5, 2), nullable=True)
@@ -62,6 +64,8 @@ class OnboardingSession(Base):
     thread_id = Column(String(255), nullable=True, index=True)
 
     created_at = Column(DateTime, default=datetime.utcnow)
+    # Ultima generazione del Solution Design che include questa intervista (UTC).
+    design_generated_at = Column(DateTime, nullable=True)
 
 
 class OnboardingChatCheckpoint(Base):
@@ -77,6 +81,9 @@ class OnboardingChatCheckpoint(Base):
         default=0,
         server_default=text("0"),
     )
+    # Ultimo salvataggio della chat (UTC): ogni insert/update lo aggiorna.
+    # None per i checkpoint salvati prima che la colonna esistesse.
+    updated_at = Column(DateTime, nullable=True, default=datetime.utcnow, onupdate=datetime.utcnow)
 
 
 class Question(Base):

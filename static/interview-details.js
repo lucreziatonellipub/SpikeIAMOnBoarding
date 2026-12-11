@@ -14,15 +14,32 @@ function detailAnswerText(value) {
     return typeof value === 'object' ? JSON.stringify(value, null, 2) : String(value);
 }
 
+function interviewQuestions(data) {
+    const questions = new Map();
+    [
+        ...(data.questions || []),
+        ...Object.keys(data.collected_data_original || {}),
+        ...Object.keys(data.collected_data_english || {}),
+        ...Object.keys(data.owner_answers || {}),
+        ...(data.answer_review?.items || []).map(item => item.question),
+    ].forEach(question => {
+        if (!questions.has(question.trim())) questions.set(question.trim(), question);
+    });
+    return [...questions.values()];
+}
+
+function interviewHasAnswer(data, question) {
+    return !!(data.owner_answers?.[question.trim()]?.answer
+        || detailAnswerText(data.collected_data_original?.[question] ?? data.collected_data_english?.[question]).trim());
+}
+
 function getInterviewSummary(data, checkpoint) {
-    const answers = data.collected_data_original || {};
-    const english = data.collected_data_english || {};
     // Historical final results don't contain the original questionnaire catalog.
     // Count their saved answers without inventing a historical question total.
     const catalog = Array.isArray(data.questions) && data.questions.length
         ? [...new Set(data.questions)] : null;
-    const questions = catalog || [...new Set([...Object.keys(answers), ...Object.keys(english)])];
-    const answered = questions.filter(question => detailAnswerText(answers[question] ?? english[question]).trim()).length;
+    const questions = catalog || interviewQuestions(data);
+    const answered = questions.filter(question => interviewHasAnswer(data, question)).length;
     const facts = {
         company: data.company || 'Not specified',
         target: data.target_system || 'Not specified',
@@ -60,9 +77,8 @@ async function openInterviewDetails(id, checkpoint = false, refresh = false) {
         interviewDetail = data;
         interviewDetailSource = {id, checkpoint};
         document.getElementById('sessionModalTitle').textContent = [data.company, data.target_system, data.system_type].filter(Boolean).join(' · ');
-        const answers = data.collected_data_original || {};
-        const questions = [...new Set([...(data.questions || []), ...Object.keys(answers), ...Object.keys(data.collected_data_english || {})])];
-        const answered = questions.filter(q => detailAnswerText(answers[q] ?? data.collected_data_english?.[q]).trim()).length;
+        const questions = interviewQuestions(data);
+        const answered = questions.filter(q => interviewHasAnswer(data, q)).length;
         const progress = checkpoint ? data.progress : 100;
         const meta = (label, value) => value ? `<div><dt>${escapeHtml(label)}</dt><dd>${escapeHtml(String(value))}</dd></div>` : '';
         document.getElementById('sessionModalContent').innerHTML = `
@@ -76,7 +92,7 @@ async function openInterviewDetails(id, checkpoint = false, refresh = false) {
                     <dl class="detail-metadata">
                         ${meta('Status', data.status_label || 'Completed')}
                         ${meta('Company', data.company)}${meta('Target system', data.target_system)}
-                        ${meta('System type', data.system_type)}${meta('User', data.owner || (checkpoint ? '' : 'Not recorded'))}
+                        ${meta('System type', data.system_type)}${meta('Interview user', data.owner || (checkpoint ? '' : 'Not recorded'))}
                         ${meta('Created', data.created_at ? new Date(data.created_at).toLocaleString() : '')}
                         ${meta('Documents', (data.document_names || []).join(', '))}
                         ${meta('Additional context', (data.other_infos || []).join('\n'))}
@@ -110,6 +126,7 @@ async function openInterviewDetails(id, checkpoint = false, refresh = false) {
             document.body.style.overflow = 'hidden';
         }
         document.getElementById('sessionModal').classList.add('active');
+        setInterviewUrl(interviewDetailSource);
         if (!refresh) document.querySelector('#sessionModal .detail-close').focus();
         else document.querySelector('#sessionModal .detail-refresh').focus();
     } catch (error) {
@@ -127,7 +144,7 @@ function interviewScoresHtml(data) {
     const completeness = data.completeness_score == null ? 'Not calculated' : formatScore(data.completeness_score) + '%';
     const suggested = data.suggested_criticality;
     const reviewed = !!data.answer_review;
-    const suggestedText = suggested == null
+    const suggestedText = data.owner_answers_pending_review ? 'Owner answers awaiting review' : suggested == null
         ? (reviewed ? 'No answers to review' : 'Answers not reviewed yet')
         : formatScore(suggested) + (data.open_points ? ' · ' + data.open_points + ' to clarify' : ' · nothing to clarify');
     return `<form class="detail-scores" onsubmit="saveInterviewCriticality(event, ${Number(data.id)})">
@@ -144,25 +161,30 @@ function interviewScoresHtml(data) {
 }
 
 function clarifyHtml(data) {
-    if (!data.answer_review) return '';
+    const pending = data.owner_answers_pending_review;
+    if (!data.answer_review && !pending) return '';
     const items = openReviewItems(data);
-    const when = data.answer_review.reviewed_at ? new Date(data.answer_review.reviewed_at).toLocaleString() : '';
+    const when = data.answer_review?.reviewed_at ? new Date(data.answer_review.reviewed_at).toLocaleString() : '';
     const body = items.length
         ? `<ol class="clarify-list">${items.map(item => `<li>
                 <span class="clarify-status" data-status="${escapeHtml(item.status)}">${escapeHtml(REVIEW_LABELS[item.status] || item.status)}</span>
                 <h4>${escapeHtml(item.question)}</h4>
                 ${item.reason ? `<p>${escapeHtml(item.reason)}</p>` : ''}
                 ${item.follow_up ? `<p class="clarify-ask"><span>Ask</span>${escapeHtml(item.follow_up)}</p>` : ''}
+                ${ownerAnswerEditor(data, item.question)}
             </li>`).join('')}</ol>`
-        : '<p class="clarify-none">Every answer is clear enough to design the connector. No follow-up needed.</p>';
+        : pending ? '' : '<p class="clarify-none">Every answer is clear enough to design the connector. No follow-up needed.</p>';
     return `<section class="detail-clarify" aria-labelledby="clarifyTitle">
         <div class="clarify-head"><h3 id="clarifyTitle">To clarify with the system owner</h3><span class="detail-count">${items.length ? items.length + ' open' : ''}${when ? (items.length ? ' · ' : '') + 'reviewed ' + escapeHtml(when) : ''}</span></div>
+        ${pending ? `<p class="clarify-none">${pending} owner ${pending === 1 ? 'answer is' : 'answers are'} awaiting review. <button type="button" class="btn btn-sm" onclick="runAnswerReview(${Number(data.id)})">Review updated answers</button></p>` : ''}
         ${body}
     </section>`;
 }
 
 async function runAnswerReview(id) {
     const button = document.getElementById('detailReview');
+    if (button.disabled) return;
+    const source = interviewDetailSource;
     button.disabled = true;
     button.textContent = 'Reviewing…';
     try {
@@ -170,12 +192,61 @@ async function runAnswerReview(id) {
         const body = await response.json().catch(() => ({}));
         if (!response.ok) throw new Error(body.error || 'Review failed');
         showToast(body.open_points ? body.open_points + (body.open_points === 1 ? ' answer' : ' answers') + ' to clarify' : 'All answers are clear', 'success');
-        if (typeof loadSessions === 'function') loadSessions();
-        await refreshInterviewDetails();
+        refreshInterviewLists();
+        if (source === interviewDetailSource) await refreshInterviewDetails();
     } catch (error) {
         showToast(error.message, 'error');
         button.disabled = false;
         button.textContent = interviewDetail?.answer_review ? 'Review answers again' : 'Review answers';
+    }
+}
+
+function ownerAnswerEditor(data, question) {
+    const key = question.trim();
+    const saved = data.owner_answers?.[key];
+    return `<details class="owner-answer-editor">
+        <summary>${saved ? 'Edit owner answer' : 'Record owner answer'}</summary>
+        <form data-question="${encodeURIComponent(key)}" onsubmit="saveOwnerAnswer(event)">
+            <label>
+                Answer collected from the system owner
+                <textarea class="detail-search" name="answer" rows="3" maxlength="10000" required>${escapeHtml(saved?.answer || '')}</textarea>
+            </label>
+            <button type="submit" class="btn btn-sm btn-primary">Save owner answer</button>
+            <p class="owner-answer-error" role="alert"></p>
+        </form>
+    </details>`;
+}
+
+async function saveOwnerAnswer(event) {
+    event.preventDefault();
+    const form = event.currentTarget;
+    const source = interviewDetailSource;
+    const question = decodeURIComponent(form.dataset.question);
+    const previous = interviewDetail.owner_answers?.[question];
+    const button = form.querySelector('button[type="submit"]');
+    const errorMessage = form.querySelector('[role="alert"]');
+    button.disabled = true;
+    errorMessage.textContent = '';
+    try {
+        const response = await fetch('/api/sessions/' + source.id + '/owner-answer', {
+            method: 'PUT',
+            headers: {'Content-Type': 'application/json'},
+            body: JSON.stringify({question, answer: form.elements.answer.value, updated_at: previous?.updated_at}),
+        });
+        const body = await response.json().catch(() => ({}));
+        if (response.redirected) throw new Error('Please log in again');
+        if (!response.ok) throw new Error(body.error || 'Could not save the owner answer');
+        showToast('Owner answer saved', 'success');
+        refreshInterviewLists();
+        if (source === interviewDetailSource) {
+            await refreshInterviewDetails();
+            const review = document.getElementById('detailReview');
+            review?.focus();
+        }
+    } catch (error) {
+        errorMessage.textContent = error.message;
+    } finally {
+        button.disabled = false;
     }
 }
 
@@ -192,7 +263,7 @@ async function saveInterviewCriticality(event, id) {
         if (!response.ok) throw new Error(body.error || 'Save failed');
         Object.assign(interviewDetail, body);
         showToast(body.criticality_source === 'manual' ? 'Criticality confirmed' : 'Using the suggested criticality', 'success');
-        if (typeof loadSessions === 'function') loadSessions();
+        refreshInterviewLists();
     } catch (error) {
         showToast('Failed to save criticality: ' + error.message, 'error');
     }
@@ -203,17 +274,18 @@ function renderInterviewAnswers() {
     const original = data.collected_data_original || {};
     const answers = interviewDetailLanguage === 'english' ? data.collected_data_english || {} : original;
     const partial = data.document_partial || {};
-    const questions = [...new Set([...(data.questions || []), ...Object.keys(original), ...Object.keys(data.collected_data_english || {})])];
+    const questions = interviewQuestions(data);
     const query = document.getElementById('detailSearch').value.toLocaleLowerCase().trim();
     let visible = 0;
     const reviewByQuestion = new Map((data.answer_review?.items || []).map(item => [String(item.question).trim(), item]));
     const html = questions.map((question, index) => {
-        const complete = !!detailAnswerText(original[question] ?? data.collected_data_english?.[question]).trim();
+        const saved = data.owner_answers?.[question.trim()];
+        const complete = interviewHasAnswer(data, question);
         const status = complete ? 'answered' : partial[question] ? 'partial' : 'pending';
         const answer = detailAnswerText(answers[question] ?? original[question] ?? partial[question]);
         if (interviewDetailFilter === 'answered' && !complete) return '';
         if (interviewDetailFilter === 'pending' && complete) return '';
-        if (query && !(question + ' ' + answer).toLocaleLowerCase().includes(query)) return '';
+        if (query && ![question, answer, saved?.answer].join(' ').toLocaleLowerCase().includes(query)) return '';
         visible++;
         const current = data.current_question === question;
         const review = reviewByQuestion.get(question.trim());
@@ -222,8 +294,13 @@ function renderInterviewAnswers() {
         return `<article class="detail-answer" data-state="${status}">
             <div class="detail-answer-top"><span>Question ${index + 1}${current ? ' · Current question' : ''}</span><span class="detail-answer-state">${complete ? 'Answered' : status === 'partial' ? 'Partial answer' : 'Awaiting answer'}${reviewTag}</span></div>
             <h4>${escapeHtml(question)}</h4>
-            <div class="detail-answer-text">${escapeHtml(answer || 'No answer has been saved yet.')}</div>
+            <div class="detail-answer-text">${escapeHtml(answer || (saved ? 'No initial answer was saved.' : 'No answer has been saved yet.'))}</div>
+            ${saved ? `<div class="owner-answer-saved">
+                <h5>Owner follow-up · ${escapeHtml(new Date(saved.updated_at).toLocaleString())} ${data.pending_owner_questions?.includes(question.trim()) ? '· Awaiting review' : ''}</h5>
+                <div class="detail-answer-text">${escapeHtml(saved.answer)}</div>
+            </div>` : ''}
             ${partial[question]?.missing && !complete ? `<div class="detail-note">Still needed: ${escapeHtml(String(partial[question].missing))}</div>` : ''}
+            ${interviewDetailSource.checkpoint ? '' : ownerAnswerEditor(data, question)}
         </article>`;
     }).join('');
     document.getElementById('detailAnswers').innerHTML = html || `<div class="detail-empty">${questions.length ? 'No questions match this filter.' : 'No questionnaire questions have been saved yet.'}</div>`;
@@ -245,16 +322,64 @@ async function refreshInterviewDetails() {
 }
 function closeInterviewDetails() {
     ++interviewDetailRequest;
+    const source = interviewDetailSource;
+    interviewDetailSource = null;
     document.getElementById('sessionModal').classList.remove('active');
     if (interviewDetailPreviousOverflow !== null) document.body.style.overflow = interviewDetailPreviousOverflow;
     interviewDetailPreviousOverflow = null;
-    interviewDetailReturnFocus?.focus();
+    setInterviewUrl(null);
+    // Lists refresh while the dialog is open: return focus to the row as it is now.
+    const row = source && document.querySelector(interviewRowSelector(source));
+    (row || (interviewDetailReturnFocus?.isConnected ? interviewDetailReturnFocus : null))?.focus();
 }
+
+// The open interview lives in the URL (?session=ID or ?thread=ID), so it can be linked and survives a reload.
+function setInterviewUrl(source) {
+    const url = new URL(location.href);
+    url.searchParams.delete('session');
+    url.searchParams.delete('thread');
+    if (source) url.searchParams.set(source.checkpoint ? 'thread' : 'session', source.id);
+    if (url.href !== location.href) history.replaceState(history.state, '', url);
+}
+function interviewRowSelector(source) {
+    return source.checkpoint
+        ? '[data-thread-id="' + CSS.escape(String(source.id)) + '"]'
+        : '[data-session-id="' + CSS.escape(String(source.id)) + '"]';
+}
+// Pages call this after an edit in the dialog, so their lists show the new scores.
+function refreshInterviewLists() {
+    if (typeof window.onInterviewChanged === 'function') window.onInterviewChanged();
+}
+// Any element with data-session-id / data-thread-id and class "row-link" opens that interview.
+// Links, buttons and form controls inside the row keep their own behaviour.
+function openInterviewFromRow(row) {
+    if (row.dataset.threadId) openInterviewDetails(row.dataset.threadId, true);
+    else openInterviewDetails(Number(row.dataset.sessionId));
+}
+document.addEventListener('click', event => {
+    const row = event.target.closest('.row-link');
+    if (!row || event.target.closest('a, button, input, select, textarea, label, summary')) return;
+    if (window.getSelection()?.toString()) return;  // the user is selecting text, not opening
+    openInterviewFromRow(row);
+});
+document.addEventListener('keydown', event => {
+    const row = event.target.closest?.('.row-link');
+    if (row && event.target === row && (event.key === 'Enter' || event.key === ' ')) {
+        event.preventDefault();
+        openInterviewFromRow(row);
+    }
+});
+document.addEventListener('DOMContentLoaded', () => {
+    const params = new URLSearchParams(location.search);
+    if (params.get('thread')) openInterviewDetails(params.get('thread'), true);
+    else if (Number(params.get('session'))) openInterviewDetails(Number(params.get('session')));
+});
 document.addEventListener('keydown', event => {
     if (!document.getElementById('sessionModal').classList.contains('active')) return;
     if (event.key === 'Escape') closeInterviewDetails();
     if (event.key === 'Tab') {
-        const controls = [...document.querySelectorAll('#sessionModal button, #sessionModal input')].filter(el => !el.disabled);
+        const controls = [...document.querySelectorAll('#sessionModal button, #sessionModal input, #sessionModal summary, #sessionModal textarea')]
+            .filter(el => !el.disabled && el.getClientRects().length);
         const first = controls[0], last = controls[controls.length - 1];
         if (event.shiftKey && document.activeElement === first) { event.preventDefault(); last.focus(); }
         else if (!event.shiftKey && document.activeElement === last) { event.preventDefault(); first.focus(); }

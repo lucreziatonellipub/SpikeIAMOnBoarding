@@ -6,7 +6,7 @@ import logging
 import json
 import requests
 import urllib3
-from datetime import datetime
+from datetime import datetime, timedelta, timezone
 from functools import wraps
 from flask import (Flask, request, redirect, url_for, session, jsonify,
                    render_template_string, flash, send_file)
@@ -20,7 +20,7 @@ from dotenv import load_dotenv
 from database import get_db, engine
 from schema import try_ensure_schema
 from answer_review import ReviewError, review_answers, review_payload, review_source
-from scoring import calculate_suggested_criticality, effective_criticality, open_review_items
+from scoring import calculate_suggested_criticality, effective_criticality, has_answer, open_review_items
 import solution_design_docx as sd_docx
 from design_coverage import complete_design, coverage as design_coverage
 from concurrent.futures import ThreadPoolExecutor
@@ -647,7 +647,17 @@ BASE_TEMPLATE = '''
             .sidebar-footer { margin-top: 0; padding-top: 0; border-top: 0; margin-left: auto; }
             .main-content { margin-left: 0; padding: 24px 16px; }
         }
+        .warn-tag { display: inline-block; font-size: 11px; line-height: 16px; padding: 0 6px; border-radius: 4px; color: var(--accent-warning); border: 1px solid rgba(240,138,75,0.45); white-space: nowrap; }
+        .ok-tag { color: var(--accent-success); white-space: nowrap; }
+        .visually-hidden { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
+        /* Rows that open an interview: the whole row is the target. */
+        tr.row-link { cursor: pointer; }
+        tr.row-link:hover td { background: var(--bg-hover); }
+        tr.row-link:focus-visible { outline: 2px solid var(--accent-primary); outline-offset: -2px; }
+        .link-filter { background: none; border: 0; padding: 0; font: inherit; color: inherit; cursor: pointer; text-align: left; text-decoration: underline; text-decoration-color: transparent; text-underline-offset: 3px; transition: text-decoration-color 150ms var(--ease); }
+        .link-filter:hover, .link-filter:focus-visible { text-decoration-color: currentColor; }
     </style>
+    <link rel="stylesheet" href="{{ url_for('static', filename='interviews.css') }}">
 </head>
 <body>
     <nav class="sidebar">
@@ -682,6 +692,15 @@ BASE_TEMPLATE = '''
         <div id="toast-container" class="toast-container"></div>
         {% block content %}{% endblock %}
     </main>
+    <div class="modal-overlay" id="sessionModal" role="dialog" aria-modal="true" aria-labelledby="sessionModalTitle">
+        <div class="modal interview-dialog">
+            <div class="interview-dialog-header">
+                <div><div class="detail-eyebrow">Interview details</div><h2 id="sessionModalTitle">Interview Details</h2></div>
+                <button class="detail-close" aria-label="Close interview details" onclick="closeInterviewDetails()">&times;</button>
+            </div>
+            <div id="sessionModalContent"></div>
+        </div>
+    </div>
     <script>
         function showToast(message, type = 'success') {
             const container = document.getElementById('toast-container');
@@ -703,15 +722,16 @@ BASE_TEMPLATE = '''
                 numbers += '<button type="button" class="pager-button" data-page="' + p + '" aria-label="Page ' + p + '"' + (p === o.page ? ' aria-current="page"' : '') + '>' + p + '</button>';
             });
             el.className = 'pager';
+            const sizeControl = o.sizes === false ? '' : '<label class="pager-size">Rows per page <select aria-label="Rows per page">' +
+                (o.sizes || [10, 25, 50, 100]).map(n => '<option value="' + n + '"' + (n === o.size ? ' selected' : '') + '>' + n + '</option>').join('') +
+                '</select></label>';
             el.innerHTML = '<div class="pager-summary"><strong>' + start + '–' + end + '</strong> of ' + o.total + ' ' + o.noun + '</div>' +
-                '<div class="pager-controls"><label class="pager-size">Rows per page <select aria-label="Rows per page">' +
-                [10, 25, 50, 100].map(n => '<option value="' + n + '"' + (n === o.size ? ' selected' : '') + '>' + n + '</option>').join('') +
-                '</select></label><nav class="pager-pages" aria-label="Pages">' +
+                '<div class="pager-controls">' + sizeControl + '<nav class="pager-pages" aria-label="Pages">' +
                 '<button type="button" class="pager-button" data-page="' + (o.page - 1) + '" aria-label="Previous page"' + (o.page <= 1 ? ' disabled' : '') + '>&#8249;</button>' +
                 numbers +
                 '<button type="button" class="pager-button" data-page="' + (o.page + 1) + '" aria-label="Next page"' + (o.page >= o.pages ? ' disabled' : '') + '>&#8250;</button></nav></div>';
             el.querySelectorAll('[data-page]').forEach(b => b.addEventListener('click', () => o.onPage(Number(b.dataset.page))));
-            el.querySelector('select').addEventListener('change', e => o.onSize(Number(e.target.value)));
+            el.querySelector('select')?.addEventListener('change', e => o.onSize(Number(e.target.value)));
         }
         // Marks a criticality that is only the automatic suggestion, not yet confirmed by an admin.
         function suggestedTag(item) {
@@ -723,6 +743,25 @@ BASE_TEMPLATE = '''
             const n = Number(value);
             return (Number.isInteger(n) ? n : n.toFixed(1)) + '';
         }
+        // "3 days ago" for the last month, the date itself after that.
+        function timeAgo(iso) {
+            if (!iso) return '';
+            const minutes = Math.max(0, (Date.now() - new Date(iso).getTime()) / 60000);
+            if (minutes < 1) return 'just now';
+            for (const [limit, unit, per] of [[60, 'minute', 1], [60 * 24, 'hour', 60], [60 * 24 * 30, 'day', 60 * 24]]) {
+                if (minutes < limit) {
+                    const n = Math.floor(minutes / per);
+                    return n + ' ' + unit + (n === 1 ? '' : 's') + ' ago';
+                }
+            }
+            return new Date(iso).toLocaleDateString(undefined, {day: '2-digit', month: 'short', year: 'numeric'});
+        }
+        function shortDay(iso) {
+            return iso ? new Date(iso).toLocaleDateString(undefined, {day: '2-digit', month: 'short'}) : '';
+        }
+        function stalledTag(item) {
+            return item.stalled ? ' <span class="warn-tag" title="No activity for {{ stalled_days }} days or more">stalled</span>' : '';
+        }
         function escapeHtml(text) {
             if (!text) return '';
             const div = document.createElement('div');
@@ -730,6 +769,7 @@ BASE_TEMPLATE = '''
             return div.innerHTML;
         }
     </script>
+    <script src="{{ url_for('static', filename='interview-details.js') }}"></script>
     {% block scripts %}{% endblock %}
 </body>
 </html>
@@ -854,15 +894,30 @@ DASHBOARD_TEMPLATE = '''
 .cluster-legend span { display: inline-flex; align-items: center; gap: 6px; }
 .cluster-legend i, .cluster-tag i { width: 6px; height: 6px; border-radius: 50%; display: inline-block; }
 .cluster-tag { display: inline-flex; align-items: center; gap: 6px; min-width: 64px; height: 22px; padding: 0 8px; border-radius: 6px; border: 1px solid var(--border-color); background: var(--bg-raised); font-family: var(--font-mono); font-size: 12px; color: var(--text-secondary); }
-.cluster-table th, .queue th, .cluster-table td { white-space: nowrap; }
+.cluster-tag.is-small { min-width: 0; height: 20px; font-size: 11px; padding: 0 6px; }
+.cluster-table th, .queue th, .cluster-table td, .clients-table th { white-space: nowrap; }
 .cluster-table tbody tr { cursor: pointer; }
 .cluster-table tbody tr[aria-pressed="true"] { background: var(--accent-tint); box-shadow: inset 2px 0 0 var(--accent-primary); }
 .cluster-table tbody tr.is-empty { color: var(--text-muted); }
-.cluster-table td.num, .cluster-table th.num, .queue th.num, .queue td.num { text-align: right; }
+.cluster-table td.num, .cluster-table th.num, .queue th.num, .queue td.num, .clients-table .num, .recent .num { text-align: right; }
 .num-strong { color: var(--text-primary); }
 .num-critical { color: var(--accent-danger); }
-.overview-grid { display: grid; grid-template-columns: minmax(0, 2fr) minmax(0, 1fr); gap: 24px; align-items: start; }
+/* Each row: a wide card and a narrow one, always the same height. Rows have a fixed height
+   and lists are paged, so the layout does not depend on how much data there is. */
+.overview-grid { display: grid; grid-template-columns: minmax(0, 2fr) minmax(0, 1fr); gap: 24px; align-items: stretch; margin-bottom: 24px; }
 .overview-grid > .card { margin-bottom: 0; }
+.ov-card { display: flex; flex-direction: column; min-width: 0; }
+.ov-body { flex: 1; min-height: calc(var(--rows, 5) * var(--row-h, 64px) + 40px); }
+.ov-body > .empty-state { padding-top: 64px; }
+.ov-pager { margin-top: auto; }
+.ov-pager:empty { display: none; }
+.ov-card .pager { flex-wrap: wrap; gap: 8px 16px; }
+/* Taller than any row content, so every page of a list has the same height. */
+.queue tbody tr, .recent tbody tr, .cluster-table tbody tr { height: 64px; }
+.clients-table tbody tr { height: 68px; }
+#actionsCard .actions-list { flex: 1; display: flex; flex-direction: column; }
+#actionsCard .actions-list li { flex: 1; display: flex; }
+#actionsCard .actions-list a { flex: 1; align-content: center; }
 .queue-rank { font-family: var(--font-mono); font-size: 12px; color: var(--text-muted); width: 32px; }
 .queue-system { color: var(--text-primary); font-weight: 500; }
 .queue-company { font-size: 12px; color: var(--text-muted); }
@@ -873,59 +928,108 @@ DASHBOARD_TEMPLATE = '''
 .crit-value { width: 36px; text-align: right; font-variant-numeric: tabular-nums; }
 .unset { color: var(--text-muted); font-size: 12px; }
 .filter-note { display: flex; align-items: center; gap: 8px; }
-.filter-note .btn { font-family: inherit; font-family: system-ui, -apple-system, 'Segoe UI', Roboto, sans-serif; }
-.recent-row td:first-child { color: var(--text-primary); }
+.filter-note .btn { font-family: system-ui, -apple-system, 'Segoe UI', Roboto, sans-serif; }
+a.stat-link { color: inherit; text-decoration: none; transition: border-color 150ms var(--ease); }
+a.stat-link:hover { border-color: rgba(241,185,1,0.5); }
+a.stat-link:focus-visible { outline: 2px solid var(--accent-primary); outline-offset: 2px; }
+.queue-company a, .client-name a { color: inherit; }
+.client-name a { text-decoration: none; }
+.client-name a:hover, .client-name a:focus-visible { text-decoration: underline; text-underline-offset: 3px; }
+/* Clients */
+.client-name { color: var(--text-primary); font-weight: 500; }
+.client-tags { display: flex; flex-wrap: wrap; gap: 4px; margin-top: 4px; }
+.client-sub { font-size: 12px; color: var(--text-muted); }
+.clients-table .crit-track { width: 56px; }
+.st-pill { display: inline-flex; align-items: center; gap: 6px; height: 22px; padding: 0 8px; border-radius: 6px; font-size: 12px; white-space: nowrap; border: 1px solid var(--border-color); }
+.st-pill i { width: 6px; height: 6px; border-radius: 50%; display: inline-block; }
+.st-pill[data-status="review"] { color: var(--accent-warning); } .st-pill[data-status="review"] i { background: var(--accent-warning); }
+.st-pill[data-status="in_progress"] { color: var(--cluster-ad); } .st-pill[data-status="in_progress"] i { background: var(--cluster-ad); }
+.st-pill[data-status="ready"] { color: var(--accent-primary); } .st-pill[data-status="ready"] i { background: var(--accent-primary); }
+.st-pill[data-status="designed"] { color: var(--accent-success); } .st-pill[data-status="designed"] i { background: var(--accent-success); }
+tr.client-row { cursor: pointer; }
+tr.client-row:hover td { background: var(--bg-hover); }
+tr.client-row:focus-visible { outline: 2px solid var(--accent-primary); outline-offset: -2px; }
+/* Actions */
+.actions-list { list-style: none; margin: 0; padding: 0; }
+.actions-list li + li { border-top: 1px solid var(--border-color); }
+.actions-list a { display: grid; grid-template-columns: 44px minmax(0, 1fr); gap: 4px 12px; align-items: baseline; padding: 12px 4px; color: inherit; text-decoration: none; border-radius: 6px; }
+.actions-list a:hover { background: var(--bg-hover); }
+.actions-list a:focus-visible { outline: 2px solid var(--accent-primary); outline-offset: -2px; }
+.action-count { font-size: 20px; font-variant-numeric: tabular-nums; color: var(--text-primary); text-align: right; }
+.action-count.is-zero { color: var(--text-muted); }
+.action-title { color: var(--text-primary); font-size: 13px; }
+.action-note { grid-column: 2; font-size: 12px; color: var(--text-muted); line-height: 18px; }
+.recent .progress-mini { display: inline-block; width: 48px; height: 4px; border-radius: 2px; background: var(--bg-raised); overflow: hidden; vertical-align: middle; margin-right: 6px; }
+.recent .progress-mini span { display: block; height: 100%; background: var(--accent-primary); }
+.recent td:first-child { color: var(--text-primary); }
 @media (max-width: 1100px) { .overview-grid { grid-template-columns: 1fr; } .overview-stats { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
-@media (max-width: 800px) { .cluster-table .hide-sm, .queue .hide-sm { display: none; } }
+@media (max-width: 800px) { .cluster-table .hide-sm, .queue .hide-sm, .clients-table .hide-sm { display: none; } }
 </style>
 
 <div class="stats-grid overview-stats">
-    <div class="stat-card">
+    <a class="stat-card stat-link" href="#clientsCard">
+        <div class="stat-label">Clients</div>
+        <div class="stat-value" id="statClients">–</div>
+        <div class="stat-note" id="statClientsNote">&nbsp;</div>
+    </a>
+    <a class="stat-card stat-link" href="{{ url_for('interviews_page') }}">
         <div class="stat-label">Target systems</div>
         <div class="stat-value" id="statSystems">–</div>
-        <div class="stat-note">From completed interviews</div>
-    </div>
-    <div class="stat-card">
+        <div class="stat-note" id="statSystemsNote">&nbsp;</div>
+    </a>
+    <a class="stat-card stat-link" href="{{ url_for('interviews_page') }}?status=completed&crit=high&sort=priority">
         <div class="stat-label">Critical</div>
         <div class="stat-value" id="statCritical">–</div>
         <div class="stat-note" id="statCriticalNote">Criticality at or above threshold</div>
-    </div>
-    <div class="stat-card">
-        <div class="stat-label">Awaiting criticality</div>
-        <div class="stat-value" id="statUnscored">–</div>
-        <div class="stat-note">Not reviewed yet and not set</div>
-    </div>
-    <div class="stat-card">
-        <div class="stat-label">Interviews in progress</div>
-        <div class="stat-value" id="statInProgress">–</div>
-        <div class="stat-note">Target systems still being described</div>
-    </div>
+    </a>
+    <a class="stat-card stat-link" href="#actionsCard">
+        <div class="stat-label">To do</div>
+        <div class="stat-value" id="statTodo">–</div>
+        <div class="stat-note">Completed systems waiting for an admin action</div>
+    </a>
 </div>
 
-<div class="card">
+<div class="card" id="clientsCard">
     <div class="card-header">
-        <h2>Target systems by connector</h2>
-        <span class="card-meta" id="clusterMeta"></span>
+        <h2>Clients</h2>
+        <div class="filter-note"><span class="card-meta">Most urgent first</span><a class="btn btn-sm" href="{{ url_for('clients_page') }}">All clients</a></div>
     </div>
-    <div id="clusterBar" class="cluster-bar" role="img" aria-label="Share of target systems by connector"></div>
-    <div id="clusterLegend" class="cluster-legend"></div>
-    <div class="table-container" id="clusterTable"><div class="empty-state">Loading</div></div>
+    <div class="table-container ov-body" id="clientsTable" style="--rows: 6; --row-h: 68px"><div class="empty-state">Loading</div></div>
+    <div class="ov-pager" id="clientsPager"></div>
 </div>
 
 <div class="overview-grid">
-    <div class="card">
+    <div class="card ov-card">
         <div class="card-header">
             <h2>Priority queue</h2>
             <span class="card-meta filter-note" id="queueMeta"></span>
         </div>
-        <div class="table-container" id="priorityQueue"><div class="empty-state">Loading</div></div>
+        <div class="table-container ov-body" id="priorityQueue" style="--rows: 6"><div class="empty-state">Loading</div></div>
+        <div class="ov-pager" id="queuePager"></div>
     </div>
-    <div class="card">
+    <div class="card ov-card" id="actionsCard">
+        <div class="card-header"><h2>To do</h2></div>
+        <ul class="actions-list" id="actionsList"><li class="empty-state">Loading</li></ul>
+    </div>
+</div>
+
+<div class="overview-grid">
+    <div class="card ov-card">
+        <div class="card-header">
+            <h2>Target systems by connector</h2>
+            <span class="card-meta" id="clusterMeta"></span>
+        </div>
+        <div id="clusterBar" class="cluster-bar" role="img" aria-label="Share of target systems by connector"></div>
+        <div id="clusterLegend" class="cluster-legend"></div>
+        <div class="table-container" id="clusterTable"><div class="empty-state">Loading</div></div>
+    </div>
+    <div class="card ov-card">
         <div class="card-header">
             <h2>Recent interviews</h2>
             <a class="btn btn-sm" href="{{ url_for('interviews_page') }}">All interviews</a>
         </div>
-        <div class="table-container" id="recentInterviews"><div class="empty-state">Loading</div></div>
+        <div class="table-container ov-body" id="recentInterviews" style="--rows: 5"><div class="empty-state">Loading</div></div>
+        <div class="ov-pager" id="recentPager"></div>
     </div>
 </div>
 {% endblock %}
@@ -933,11 +1037,31 @@ DASHBOARD_TEMPLATE = '''
 {% block scripts %}
 <script>
 const CLUSTER_COLORS = {ad: 'var(--cluster-ad)', sap: 'var(--cluster-sap)', db: 'var(--cluster-db)', ldap: 'var(--cluster-ldap)', generic: 'var(--cluster-generic)'};
-const QUEUE_LIMIT = 12;
+// Page sizes match the --rows of each list, so a card keeps its height on every page.
+const PAGE_SIZE = {clients: 6, queue: 6, recent: 5};
+const pages = {clients: 1, queue: 1, recent: 1};
+const STALLED_DAYS = {{ stalled_days }};
+const INTERVIEWS_URL = "{{ url_for('interviews_page') }}";
+const CLIENTS_URL = "{{ url_for('clients_page') }}";
+const CLIENT_STATUS = {
+    review: {label: 'To review', note: 'Completed systems still need an admin action'},
+    in_progress: {label: 'Interview in progress', note: 'Some target systems are still being described'},
+    ready: {label: 'Ready for design', note: 'All systems reviewed, criticality confirmed, nothing open'},
+    designed: {label: 'Design generated', note: 'An up-to-date Solution Design covers every target system'},
+};
+const ACTIONS = [
+    {key: 'review', title: 'Answers to review', note: 'Completed interviews whose answers were never reviewed'},
+    {key: 'confirm', title: 'Criticality to confirm', note: 'Suggested by the answer review, not confirmed by an admin'},
+    {key: 'owner', title: 'Owner answers to review', note: 'Answers collected from the system owner, not reviewed yet'},
+    {key: 'clarify', title: 'Points to clarify', note: 'Answers to clarify with the system owner'},
+];
 let overview = null;
 let clusterFilter = null;
 
 document.addEventListener('DOMContentLoaded', loadDashboard);
+window.onInterviewChanged = () => loadDashboard();
+
+function interviewsLink(params) { return INTERVIEWS_URL + '?' + new URLSearchParams(params).toString(); }
 
 async function loadDashboard() {
     try {
@@ -949,31 +1073,127 @@ async function loadDashboard() {
         }
         overview = await response.json();
         renderStats();
+        renderClients();
+        renderActions();
         renderClusters();
         renderQueue();
         renderRecent();
     } catch (err) {
         showToast(err.message, 'error');
-        ['clusterTable', 'priorityQueue', 'recentInterviews'].forEach(id => {
+        ['clientsTable', 'clusterTable', 'priorityQueue', 'recentInterviews'].forEach(id => {
             document.getElementById(id).innerHTML = '<div class="empty-state"><h3>Data unavailable</h3><p>' + escapeHtml(err.message) + '</p></div>';
         });
     }
 }
 
+// The rows of the current page; clamps the page when the list got shorter after a refresh.
+function pageOf(key, items) {
+    const size = PAGE_SIZE[key];
+    const count = Math.max(1, Math.ceil(items.length / size));
+    pages[key] = Math.min(Math.max(1, pages[key]), count);
+    const start = (pages[key] - 1) * size;
+    return {rows: items.slice(start, start + size), start};
+}
+function renderListPager(id, key, total, noun, render) {
+    const el = document.getElementById(id);
+    if (total <= PAGE_SIZE[key]) { el.innerHTML = ''; el.className = 'ov-pager'; return; }
+    renderPager(el, {
+        page: pages[key], pages: Math.ceil(total / PAGE_SIZE[key]), total, size: PAGE_SIZE[key], noun, sizes: false,
+        onPage: page => { pages[key] = page; render(); },
+    });
+    el.classList.add('ov-pager');
+}
+
 function pct(part, total) { return total ? Math.round(part * 100 / total) : 0; }
+function plural(n, one, many) { return n + ' ' + (n === 1 ? one : many); }
 function clusterOf(key) { return overview.clusters.find(c => c.key === key); }
-function tag(cluster) {
-    return '<span class="cluster-tag"><i style="background:' + CLUSTER_COLORS[cluster.key] + '"></i>' + escapeHtml(cluster.tag) + '</span>';
+function tag(cluster, small) {
+    return '<span class="cluster-tag' + (small ? ' is-small' : '') + '" title="' + escapeHtml(cluster.label) + '"><i style="background:' + CLUSTER_COLORS[cluster.key] + '"></i>' + escapeHtml(cluster.tag) + '</span>';
+}
+function critBar(score) {
+    if (score == null) return '<span class="unset">Not set</span>';
+    const critical = score >= overview.threshold;
+    return '<span class="crit"><span class="crit-track"><span class="crit-fill' + (critical ? ' is-critical' : '') + '" style="width:' + score + '%"></span></span><span class="crit-value ' + (critical ? 'num-critical' : 'num-strong') + '">' + formatScore(score) + '</span></span>';
+}
+function shortDate(value) {
+    return value ? new Date(value).toLocaleDateString(undefined, {day: '2-digit', month: 'short'}) : '—';
 }
 
 function renderStats() {
     const t = overview.totals;
+    document.getElementById('statClients').textContent = t.clients;
+    const clientNotes = [];
+    if (t.clients_in_progress) clientNotes.push(t.clients_in_progress + ' with interviews in progress');
+    clientNotes.push(t.clients_ready + ' ready for design');
+    if (t.clients_designed) clientNotes.push(t.clients_designed + ' with design');
+    document.getElementById('statClientsNote').textContent = clientNotes.join(' · ');
     document.getElementById('statSystems').textContent = t.systems;
+    document.getElementById('statSystemsNote').textContent = 'Completed · ' + t.in_progress + ' more in progress';
     document.getElementById('statCritical').textContent = t.critical;
     document.getElementById('statCritical').classList.toggle('num-critical', t.critical > 0);
     document.getElementById('statCriticalNote').textContent = 'Criticality ' + overview.threshold + ' or higher';
-    document.getElementById('statUnscored').textContent = t.unscored;
-    document.getElementById('statInProgress').textContent = t.in_progress;
+    document.getElementById('statTodo').textContent = t.systems_to_act_on;
+}
+
+function renderClients() {
+    const container = document.getElementById('clientsTable');
+    const clients = overview.clients;
+    renderListPager('clientsPager', 'clients', clients.length, 'clients', renderClients);
+    if (!clients.length) {
+        container.innerHTML = '<div class="empty-state"><h3>No clients yet</h3><p>Clients appear here once an interview starts</p></div>';
+        return;
+    }
+    let html = '<table class="clients-table"><thead><tr><th>Client</th><th class="num">Systems</th><th class="num">Max criticality</th>' +
+        '<th class="num hide-sm">Critical</th><th class="num hide-sm">To clarify</th><th class="num hide-sm">Completeness</th>' +
+        '<th>Status</th><th class="num hide-sm">Last activity</th><th><span class="visually-hidden">Action</span></th></tr></thead><tbody>';
+    pageOf('clients', clients).rows.forEach(c => {
+        const name = c.company || 'Unknown client';
+        const link = c.company ? interviewsLink({company: c.company}) : INTERVIEWS_URL;
+        const status = CLIENT_STATUS[c.status];
+        const open = c.open_points + c.owner_answers_pending_review;
+        const designLink = CLIENTS_URL + '?' + new URLSearchParams({q: name});
+        const action = c.status === 'ready'
+            ? '<a class="btn btn-sm btn-primary" href="' + designLink + '">Solution Design</a>'
+            : c.status === 'designed'
+                ? '<a class="btn btn-sm" href="' + designLink + '">Solution Design</a>'
+            : c.to_act_on
+                ? '<a class="btn btn-sm" href="' + interviewsLink({company: name, status: 'completed', todo: 'any'}) + '">Review</a>'
+                : '<a class="btn btn-sm" href="' + link + '">Interviews</a>';
+        html += '<tr class="client-row" tabindex="0" data-href="' + escapeHtml(link) + '" aria-label="' + escapeHtml('Interviews of ' + name) + '">';
+        html += '<td><div class="client-name"><a href="' + escapeHtml(link) + '">' + escapeHtml(name) + '</a></div><div class="client-tags">' +
+            c.connectors.map(k => tag(clusterOf(k), true)).join('') + '</div></td>';
+        html += '<td class="num"><div class="num-strong">' + c.systems + '</div>' + (c.in_progress ? '<div class="client-sub">+' + c.in_progress + ' in progress</div>' : '') + '</td>';
+        html += '<td class="num">' + critBar(c.max_criticality) + '</td>';
+        html += '<td class="num hide-sm ' + (c.critical ? 'num-critical' : '') + '">' + c.critical + '</td>';
+        html += '<td class="num hide-sm">' + (open ? '<span class="num-strong">' + open + '</span>' : '<span class="unset">None</span>') + '</td>';
+        html += '<td class="num hide-sm">' + (c.avg_completeness == null ? '—' : formatScore(c.avg_completeness) + '%') + '</td>';
+        const notes = [];
+        if (c.to_act_on) notes.push(plural(c.to_act_on, 'system', 'systems') + ' to act on');
+        if (c.stalled) notes.push('<span class="warn-tag">' + c.stalled + ' stalled</span>');
+        if (c.designs_outdated) notes.push('<span class="warn-tag">design outdated</span>');
+        else if (c.last_design) notes.push('design ' + shortDay(c.last_design));
+        html += '<td><span class="st-pill" data-status="' + c.status + '" title="' + escapeHtml(status.note) + '"><i></i>' + status.label + '</span>' +
+            (notes.length ? '<div class="client-sub">' + notes.join(' · ') + '</div>' : '') + '</td>';
+        const last = [c.last_interview, c.last_activity].filter(Boolean).sort().pop();
+        html += '<td class="num hide-sm" title="' + escapeHtml(last ? new Date(last).toLocaleString() : '') + '">' + (last ? timeAgo(last) : '—') + '</td>';
+        html += '<td class="num">' + action + '</td></tr>';
+    });
+    html += '</tbody></table>';
+    container.innerHTML = html;
+    container.querySelectorAll('tr.client-row').forEach(row => {
+        row.addEventListener('click', e => { if (!e.target.closest('a, button')) location.href = row.dataset.href; });
+        row.addEventListener('keydown', e => { if (e.target === row && e.key === 'Enter') location.href = row.dataset.href; });
+    });
+}
+
+function renderActions() {
+    const item = (n, href, title, note) => '<li><a href="' + href + '">' +
+        '<span class="action-count' + (n ? '' : ' is-zero') + '">' + n + '</span><span class="action-title">' + title + '</span>' +
+        '<span class="action-note">' + note + '</span></a></li>';
+    document.getElementById('actionsList').innerHTML =
+        ACTIONS.map(a => item(overview.actions[a.key] || 0, interviewsLink({status: 'completed', todo: a.key, sort: 'priority'}), a.title, a.note)).join('') +
+        item(overview.totals.stalled, interviewsLink({status: 'stalled'}), 'Stalled interviews', 'In progress with no activity for ' + STALLED_DAYS + ' days or more') +
+        item(overview.totals.designs_outdated, CLIENTS_URL, 'Designs out of date', 'The interview changed after its Solution Design was generated');
 }
 
 function renderClusters() {
@@ -987,7 +1207,7 @@ function renderClusters() {
         '<span><i style="background:' + CLUSTER_COLORS[c.key] + '"></i>' + escapeHtml(c.label) + ' ' + pct(c.systems, total) + '%</span>'
     ).join('');
 
-    let html = '<table class="cluster-table"><thead><tr><th>Connector</th><th></th><th class="num">Systems</th><th class="num hide-sm">Clients</th><th class="num hide-sm">In progress</th><th class="num">Critical</th><th class="num hide-sm">Awaiting criticality</th><th class="num">Avg criticality</th><th class="num hide-sm">Avg completeness</th></tr></thead><tbody>';
+    let html = '<table class="cluster-table"><thead><tr><th>Connector</th><th></th><th class="num">Systems</th><th class="num hide-sm">Clients</th><th class="num hide-sm">In progress</th><th class="num">Critical</th><th class="num hide-sm">Avg criticality</th><th></th></tr></thead><tbody>';
     overview.clusters.forEach(c => {
         const pressed = clusterFilter === c.key;
         html += '<tr tabindex="0" role="button" aria-pressed="' + pressed + '" class="' + (c.systems ? '' : 'is-empty') + '" data-cluster="' + c.key + '" title="Filter the priority queue">';
@@ -997,64 +1217,87 @@ function renderClusters() {
         html += '<td class="num hide-sm">' + c.companies + '</td>';
         html += '<td class="num hide-sm">' + c.in_progress + '</td>';
         html += '<td class="num ' + (c.critical ? 'num-critical' : '') + '">' + c.critical + '</td>';
-        html += '<td class="num hide-sm">' + c.unscored + '</td>';
-        html += '<td class="num">' + formatScore(c.avg_criticality) + '</td>';
-        html += '<td class="num hide-sm">' + (c.avg_completeness == null ? '—' : formatScore(c.avg_completeness) + '%') + '</td>';
+        html += '<td class="num hide-sm">' + formatScore(c.avg_criticality) + '</td>';
+        html += '<td class="num"><a class="btn btn-sm" href="' + interviewsLink({connector: c.key}) + '">Interviews</a></td>';
         html += '</tr>';
     });
     html += '</tbody></table>';
     const container = document.getElementById('clusterTable');
     container.innerHTML = html;
     container.querySelectorAll('tr[data-cluster]').forEach(row => {
-        const toggle = () => { clusterFilter = clusterFilter === row.dataset.cluster ? null : row.dataset.cluster; renderClusters(); renderQueue(); };
-        row.addEventListener('click', toggle);
-        row.addEventListener('keydown', e => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); toggle(); } });
+        const toggle = () => setClusterFilter(clusterFilter === row.dataset.cluster ? null : row.dataset.cluster);
+        row.addEventListener('click', e => { if (!e.target.closest('a')) toggle(); });
+        row.addEventListener('keydown', e => { if (e.target === row && (e.key === 'Enter' || e.key === ' ')) { e.preventDefault(); toggle(); } });
     });
+}
+
+function setClusterFilter(key) {
+    clusterFilter = key;
+    pages.queue = 1;
+    renderClusters();
+    renderQueue();
 }
 
 function renderQueue() {
     const items = overview.priority.filter(s => !clusterFilter || s.cluster === clusterFilter);
     const meta = document.getElementById('queueMeta');
     meta.innerHTML = clusterFilter
-        ? escapeHtml(clusterOf(clusterFilter).label) + ' · ' + items.length + ' <button class="btn btn-sm" onclick="clusterFilter=null;renderClusters();renderQueue();">Clear filter</button>'
+        ? escapeHtml(clusterOf(clusterFilter).label) + ' · ' + items.length +
+          ' <button class="btn btn-sm" onclick="setClusterFilter(null)">Clear filter</button>'
         : 'Highest criticality first';
     const container = document.getElementById('priorityQueue');
+    renderListPager('queuePager', 'queue', items.length, 'target systems', renderQueue);
     if (!items.length) {
         container.innerHTML = '<div class="empty-state"><h3>No target systems here yet</h3><p>Completed interviews appear in this queue</p></div>';
         return;
     }
     let html = '<table class="queue"><thead><tr><th>#</th><th>Target system</th><th class="hide-sm">Connector</th><th class="num">Criticality</th><th class="num hide-sm">Completeness</th><th></th></tr></thead><tbody>';
-    items.slice(0, QUEUE_LIMIT).forEach((s, i) => {
-        const critical = s.criticality_score != null && s.criticality_score >= overview.threshold;
-        const crit = s.criticality_score == null
-            ? '<span class="unset">Not set</span>'
-            : '<span class="crit"><span class="crit-track"><span class="crit-fill' + (critical ? ' is-critical' : '') + '" style="width:' + s.criticality_score + '%"></span></span><span class="crit-value ' + (critical ? 'num-critical' : 'num-strong') + '">' + formatScore(s.criticality_score) + '</span></span>' + suggestedTag(s);
-        html += '<tr>';
-        html += '<td class="queue-rank">' + String(i + 1).padStart(2, '0') + '</td>';
+    const page = pageOf('queue', items);
+    page.rows.forEach((s, i) => {
+        html += '<tr class="row-link" tabindex="0" data-session-id="' + Number(s.id) + '" aria-label="' + escapeHtml('Open interview ' + [s.company, s.target_system].filter(Boolean).join(', ')) + '">';
+        html += '<td class="queue-rank">' + String(page.start + i + 1).padStart(2, '0') + '</td>';
         const toClarify = s.open_points ? ' · ' + s.open_points + ' to clarify' : '';
-        html += '<td><div class="queue-system">' + escapeHtml(s.target_system || 'Unnamed system') + '</div><div class="queue-company">' + escapeHtml(s.company || 'Unknown client') + toClarify + '</div></td>';
+        const ownerPending = s.owner_answers_pending_review ? ' · Owner answer to review' : '';
+        const company = s.company
+            ? '<a class="link-filter" href="' + interviewsLink({company: s.company}) + '" title="All interviews of this client">' + escapeHtml(s.company) + '</a>'
+            : 'Unknown client';
+        html += '<td><div class="queue-system">' + escapeHtml(s.target_system || 'Unnamed system') + '</div><div class="queue-company">' + company + escapeHtml(toClarify + ownerPending) + '</div></td>';
         html += '<td class="hide-sm">' + tag(clusterOf(s.cluster)) + '</td>';
-        html += '<td class="num">' + crit + '</td>';
+        html += '<td class="num">' + critBar(s.criticality_score) + (s.criticality_score == null ? '' : suggestedTag(s)) + '</td>';
         html += '<td class="num hide-sm">' + (s.completeness_score == null ? '—' : formatScore(s.completeness_score) + '%') + '</td>';
-        html += '<td class="num"><a class="btn btn-sm" href="{{ url_for('interviews_page') }}?session=' + s.id + '">' + ({manual: 'Open', suggested: 'Confirm'}[s.criticality_source] || 'Review') + '</a></td>';
+        html += '<td class="num"><button class="btn btn-sm" onclick="openInterviewDetails(' + Number(s.id) + ')">' + ({manual: 'Open', suggested: 'Confirm'}[s.criticality_source] || 'Review') + '</button></td>';
         html += '</tr>';
     });
     html += '</tbody></table>';
-    if (items.length > QUEUE_LIMIT) html += '<div class="stat-note" style="padding:12px 12px 0">' + (items.length - QUEUE_LIMIT) + ' more in Interviews</div>';
     container.innerHTML = html;
 }
 
+// In-progress interviews first (latest activity first), then the completed ones, newest first.
 function renderRecent() {
-    const recent = [...overview.priority].sort((a, b) => (b.created_at || '').localeCompare(a.created_at || '')).slice(0, 6);
+    const all = [
+        ...overview.in_progress.map(s => ({...s, active: true})),
+        ...[...overview.priority].sort((a, b) => (b.created_at || '').localeCompare(a.created_at || '')),
+    ];
     const container = document.getElementById('recentInterviews');
-    if (!recent.length) {
+    renderListPager('recentPager', 'recent', all.length, 'interviews', renderRecent);
+    if (!all.length) {
         container.innerHTML = '<div class="empty-state"><h3>No interviews yet</h3></div>';
         return;
     }
-    let html = '<table><thead><tr><th>Client</th><th class="num">Date</th></tr></thead><tbody>';
-    recent.forEach(s => {
-        const date = s.created_at ? new Date(s.created_at).toLocaleDateString('en-GB', {day: '2-digit', month: 'short'}) : '—';
-        html += '<tr class="recent-row"><td><div>' + escapeHtml(s.company || 'Unknown client') + '</div><div class="queue-company">' + escapeHtml(s.target_system || '') + '</div></td><td class="num">' + date + '</td></tr>';
+    const rows = pageOf('recent', all).rows;
+    const active = rows.filter(s => s.active);
+    const completed = rows.filter(s => !s.active);
+    const label = s => escapeHtml('Open interview ' + [s.company, s.target_system].filter(Boolean).join(', '));
+    const who = s => '<div>' + escapeHtml(s.company || 'Unknown client') + '</div><div class="queue-company">' + escapeHtml(s.target_system || '') + '</div>';
+    let html = '<table class="recent"><thead><tr><th>Client</th><th class="num">Progress / date</th></tr></thead><tbody>';
+    active.forEach(s => {
+        html += '<tr class="row-link" tabindex="0" data-thread-id="' + escapeHtml(s.thread_id).replace(/"/g, '&quot;') + '" aria-label="' + label(s) + '">' +
+            '<td>' + who(s) + '</td><td class="num" title="' + escapeHtml(s.status_label) + '"><span class="progress-mini"><span style="width:' + s.progress + '%"></span></span>' + s.progress + '%' +
+            '<div class="queue-company">' + (s.updated_at ? timeAgo(s.updated_at) : '') + stalledTag(s) + '</div></td></tr>';
+    });
+    completed.forEach(s => {
+        html += '<tr class="row-link" tabindex="0" data-session-id="' + Number(s.id) + '" aria-label="' + label(s) + '">' +
+            '<td>' + who(s) + '</td><td class="num">' + shortDate(s.created_at) + '</td></tr>';
     });
     container.innerHTML = html + '</tbody></table>';
 }
@@ -1374,146 +1617,353 @@ async function deleteQuestion(id) {
 INTERVIEWS_TEMPLATE = '''
 {% extends base %}
 {% block content %}
-<link rel="stylesheet" href="{{ url_for('static', filename='interviews.css') }}">
+<style>
+.if-bar { display: grid; gap: 12px; }
+.if-row { display: flex; flex-wrap: wrap; gap: 8px 12px; align-items: center; }
+.if-search { flex: 1; min-width: 240px; }
+.if-label { font-size: 12px; color: var(--text-muted); display: inline-flex; align-items: center; gap: 8px; }
+.if-select { width: auto; max-width: 240px; padding: 6px 10px; font-size: 13px; }
+.if-seg { display: inline-flex; border: 1px solid var(--border-color); border-radius: 8px; overflow: hidden; }
+.if-seg button { background: transparent; border: 0; border-right: 1px solid var(--border-color); color: var(--text-secondary); font: inherit; font-size: 12px; padding: 6px 12px; cursor: pointer; }
+.if-seg button:last-child { border-right: 0; }
+.if-seg button[aria-pressed="true"] { background: var(--bg-raised); color: var(--text-primary); }
+.if-check { font-size: 12px; color: var(--text-secondary); display: inline-flex; align-items: center; gap: 6px; cursor: pointer; }
+.if-summary { font-size: 12px; color: var(--text-muted); display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+.if-summary:empty { display: none; }
+.if-chip { display: inline-flex; align-items: center; gap: 6px; height: 24px; padding: 0 4px 0 8px; border-radius: 6px; border: 1px solid var(--border-color); background: var(--bg-raised); color: var(--text-secondary); }
+.if-chip button { background: none; border: 0; color: var(--text-muted); font-size: 15px; line-height: 1; cursor: pointer; padding: 0 4px; }
+.if-chip button:hover { color: var(--text-primary); }
+.if-company { color: var(--text-primary); font-weight: 500; }
+.if-sub { font-size: 12px; color: var(--text-muted); margin-top: 2px; }
+.if-badge { border: 0; cursor: pointer; font: inherit; }
+.if-badge:hover { filter: brightness(1.15); }
+.if-actions { white-space: nowrap; text-align: right; }
+.visually-hidden { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
+@media (max-width: 800px) { .if-select { max-width: none; } }
+</style>
+
 <div class="card">
-    <div class="card-header">
-        <h2>In progress</h2>
-        <span style="font-size:0.85rem;color:var(--text-muted);" id="inProgressCount"></span>
-    </div>
-    <div class="table-container" id="inProgressTable"><div class="empty-state">Loading...</div></div>
-    <div id="activePager"></div>
-</div>
-<div class="card">
-    <div class="card-header">
-        <h2>Completed interviews</h2>
-        <span style="font-size:0.85rem;color:var(--text-muted);" id="sessionCount"></span>
-    </div>
-    <div class="table-container" id="sessionsTable">
-        <div class="empty-state">
-            
-            <h3>Loading</h3>
+    <div class="if-bar" role="search" aria-label="Filter interviews">
+        <div class="if-row">
+            <input id="ifQuery" type="search" class="form-control if-search" placeholder="Search client or target system" aria-label="Search client or target system">
+            <div class="if-seg" role="group" aria-label="Status" id="ifStatus">
+                <button type="button" data-status="all">All</button>
+                <button type="button" data-status="in_progress">In progress</button>
+                <button type="button" data-status="stalled" title="In progress, no activity for {{ stalled_days }} days or more">Stalled</button>
+                <button type="button" data-status="completed">Completed</button>
+            </div>
         </div>
+        <div class="if-row">
+            <label class="if-label">Client <select id="ifCompany" class="form-control if-select"><option value="">All clients</option></select></label>
+            <label class="if-label">Connector <select id="ifConnector" class="form-control if-select"><option value="">All connectors</option></select></label>
+            <label class="if-label">Criticality
+                <select id="ifCrit" class="form-control if-select">
+                    <option value="">Any</option>
+                    <option value="high">High ({{ threshold }}–100)</option>
+                    <option value="medium">Medium (40–{{ threshold - 1 }})</option>
+                    <option value="low">Low (0–39)</option>
+                    <option value="unset">Not set</option>
+                </select>
+            </label>
+            <label class="if-label">To do
+                <select id="ifTodo" class="form-control if-select">
+                    <option value="">Anything</option>
+                    <option value="any">Any action</option>
+                    <option value="review">Answers to review</option>
+                    <option value="confirm">Criticality to confirm</option>
+                    <option value="owner">Owner answers to review</option>
+                    <option value="clarify">Points to clarify</option>
+                </select>
+            </label>
+            <label class="if-label">Sort
+                <select id="ifSort" class="form-control if-select">
+                    <option value="date">Newest first</option>
+                    <option value="priority">Priority (criticality)</option>
+                    <option value="company">Client A–Z</option>
+                    <option value="target">Target system A–Z</option>
+                </select>
+            </label>
+        </div>
+        <div class="if-summary" id="ifSummary" aria-live="polite"></div>
     </div>
-    <div id="completedPager"></div>
 </div>
 
-<div class="modal-overlay" id="sessionModal" role="dialog" aria-modal="true" aria-labelledby="sessionModalTitle">
-    <div class="modal interview-dialog">
-        <div class="interview-dialog-header">
-            <div><div class="detail-eyebrow">Interview details</div><h2 id="sessionModalTitle">Interview Details</h2></div>
-            <button class="detail-close" aria-label="Close interview details" onclick="closeSessionModal()">&times;</button>
-        </div>
-        <div id="sessionModalContent"></div>
+<div class="card" id="activeCard">
+    <div class="card-header">
+        <h2>In progress</h2>
+        <span class="card-meta" id="inProgressCount"></span>
     </div>
+    <div class="table-container" id="inProgressTable"><div class="empty-state">Loading</div></div>
+    <div id="activePager"></div>
+</div>
+<div class="card" id="completedCard">
+    <div class="card-header">
+        <h2>Completed interviews</h2>
+        <span class="card-meta" id="sessionCount"></span>
+    </div>
+    <div class="table-container" id="sessionsTable"><div class="empty-state"><h3>Loading</h3></div></div>
+    <div id="completedPager"></div>
 </div>
 {% endblock %}
 
 {% block scripts %}
 <script>
-document.addEventListener('DOMContentLoaded', () => {
-    loadSessions();
-    const sessionId = Number(new URLSearchParams(location.search).get('session'));
-    if (sessionId) viewSession(sessionId);
-});
-setInterval(() => { if (!document.hidden) loadSessions(); }, 5000);
+// Filters live in the URL, so a filtered list can be linked from other pages and survives a reload.
+const IF_KEYS = ['q', 'company', 'connector', 'crit', 'todo', 'status', 'sort'];
+const IF_DEFAULTS = {q: '', company: '', connector: '', crit: '', todo: '', status: 'all', sort: 'date'};
+const ifState = Object.assign({}, IF_DEFAULTS);
+let ifFacets = {companies: [], connectors: []};
 let loadingSessions = false;
+let reloadQueued = false;
 const interviewPages = {active: 1, completed: 1};
 const interviewPageSizes = {active: 10, completed: 10};
+window.onInterviewChanged = () => loadSessions();
 
-function changeInterviewPage(group, delta) {
-    if (loadingSessions) return;
-    interviewPages[group] = Math.max(1, interviewPages[group] + delta);
+document.addEventListener('DOMContentLoaded', async () => {
+    const params = new URLSearchParams(location.search);
+    IF_KEYS.forEach(k => { if (params.get(k)) ifState[k] = params.get(k); });
+    if (params.get('attention') === '1' && !ifState.todo) ifState.todo = 'any';  // older links
+    if (!['all', 'in_progress', 'stalled', 'completed'].includes(ifState.status)) ifState.status = 'all';
+    await loadFacets();
+    syncControls();
+    let timer;
+    document.getElementById('ifQuery').addEventListener('input', e => {
+        clearTimeout(timer);
+        timer = setTimeout(() => setFilters({q: e.target.value.trim()}), 250);
+    });
+    document.getElementById('ifCompany').addEventListener('change', e => setFilters({company: e.target.value}));
+    document.getElementById('ifConnector').addEventListener('change', e => setFilters({connector: e.target.value}));
+    document.getElementById('ifCrit').addEventListener('change', e => setFilters({crit: e.target.value}));
+    document.getElementById('ifSort').addEventListener('change', e => setFilters({sort: e.target.value}));
+    document.getElementById('ifTodo').addEventListener('change', e => setFilters({todo: e.target.value}));
+    document.querySelectorAll('#ifStatus [data-status]').forEach(b => b.addEventListener('click', () => setFilters({status: b.dataset.status})));
+    loadSessions();
+});
+setInterval(() => { if (!document.hidden) loadSessions(); }, 5000);
+
+async function loadFacets() {
+    try {
+        const response = await fetch('/api/interviews/facets');
+        if (!response.ok || response.redirected) throw new Error('Filters unavailable');
+        ifFacets = await response.json();
+    } catch (err) {
+        showToast(err.message, 'error');
+    }
+    const names = [...ifFacets.companies];
+    // A client from a link may not be in the list: keep it selectable.
+    if (ifState.company && !names.some(n => n.toLocaleLowerCase() === ifState.company.toLocaleLowerCase())) names.unshift(ifState.company);
+    document.getElementById('ifCompany').innerHTML = '<option value="">All clients</option>' +
+        names.map(n => '<option value="' + escapeHtml(n) + '">' + escapeHtml(n) + '</option>').join('');
+    document.getElementById('ifConnector').innerHTML = '<option value="">All connectors</option>' +
+        ifFacets.connectors.map(c => '<option value="' + c.key + '">' + escapeHtml(c.label) + '</option>').join('');
+}
+
+function syncControls() {
+    document.getElementById('ifQuery').value = ifState.q;
+    const company = document.getElementById('ifCompany');
+    const match = [...company.options].find(o => o.value.toLocaleLowerCase() === ifState.company.toLocaleLowerCase());
+    company.value = match ? match.value : '';
+    if (match && match.value) ifState.company = match.value;  // show the client as it is written, not as typed in a link
+    document.getElementById('ifConnector').value = ifState.connector;
+    document.getElementById('ifCrit').value = ifState.crit;
+    document.getElementById('ifSort').value = ifState.sort;
+    document.getElementById('ifTodo').value = ifState.todo;
+    document.querySelectorAll('#ifStatus [data-status]').forEach(b => b.setAttribute('aria-pressed', b.dataset.status === ifState.status));
+}
+
+function setFilters(changes) {
+    Object.assign(ifState, changes);
+    interviewPages.active = interviewPages.completed = 1;
+    const url = new URL(location.href);
+    url.searchParams.delete('attention');
+    IF_KEYS.forEach(k => {
+        if (ifState[k] && ifState[k] !== IF_DEFAULTS[k]) url.searchParams.set(k, ifState[k]);
+        else url.searchParams.delete(k);
+    });
+    history.replaceState(history.state, '', url);
+    syncControls();
     loadSessions();
 }
-function changeInterviewPageSize(group, size) {
-    if (loadingSessions) return;
-    interviewPageSizes[group] = Number(size);
-    interviewPages[group] = 1;
-    loadSessions();
+
+function clearFilters() {
+    setFilters(Object.assign({}, IF_DEFAULTS));
 }
-function goToInterviewPage(group, page) {
-    if (loadingSessions) return;
-    interviewPages[group] = page;
-    loadSessions();
+
+function filterQuery() {
+    const params = new URLSearchParams();
+    ['q', 'company', 'connector', 'crit', 'todo', 'sort'].forEach(k => { if (ifState[k]) params.set(k, ifState[k]); });
+    return params.toString();
 }
+
+// Criticality and open points exist only once an interview is completed.
+function completedOnly() { return !!(ifState.crit || ifState.todo); }
+
+function connectorFor(systemType) {
+    return ifFacets.connectors.find(c => c.system_types.includes(systemType));
+}
+
+function renderSummary(activeTotal, completedTotal) {
+    const chips = [];
+    const chip = (text, key) => chips.push('<span class="if-chip">' + escapeHtml(text) +
+        '<button type="button" data-clear="' + key + '" aria-label="Remove filter ' + escapeHtml(text) + '">&times;</button></span>');
+    if (ifState.q) chip('“' + ifState.q + '”', 'q');
+    if (ifState.company) chip('Client: ' + ifState.company, 'company');
+    if (ifState.connector) chip('Connector: ' + (ifFacets.connectors.find(c => c.key === ifState.connector)?.label || ifState.connector), 'connector');
+    if (ifState.crit) chip('Criticality: ' + document.querySelector('#ifCrit option[value="' + ifState.crit + '"]').textContent, 'crit');
+    if (ifState.todo) chip('To do: ' + document.querySelector('#ifTodo option[value="' + ifState.todo + '"]').textContent, 'todo');
+    const el = document.getElementById('ifSummary');
+    if (!chips.length) { el.innerHTML = ''; return; }
+    const shown = [];
+    if (activeTotal != null) shown.push(activeTotal + ' in progress');
+    if (completedTotal != null) shown.push(completedTotal + ' completed');
+    if (completedOnly() && ifState.status !== 'completed') shown.push('criticality and actions only apply to completed interviews');
+    el.innerHTML = chips.join('') + '<span>' + escapeHtml(shown.join(' · ')) + '</span>' +
+        '<button type="button" class="btn btn-sm" onclick="clearFilters()">Clear filters</button>';
+    el.querySelectorAll('[data-clear]').forEach(b => b.addEventListener('click', () => setFilters({[b.dataset.clear]: IF_DEFAULTS[b.dataset.clear]})));
+}
+
 function renderInterviewPager(group, data) {
     interviewPages[group] = data.page;
     renderPager(document.getElementById(group + 'Pager'), {
         page: data.page, pages: data.pages, total: data.total, size: data.page_size, noun: 'interviews',
-        onPage: page => goToInterviewPage(group, page),
-        onSize: size => changeInterviewPageSize(group, size),
+        onPage: page => { interviewPages[group] = page; loadSessions(); },
+        onSize: size => { interviewPageSizes[group] = size; interviewPages[group] = 1; loadSessions(); },
     });
 }
 
+function formatDate(value) {
+    return value ? new Date(value).toLocaleDateString(undefined, {year: 'numeric', month: 'short', day: 'numeric'}) : '—';
+}
+function companyCell(company, placeholder) {
+    if (!company) return '<span class="score-unset">' + placeholder + '</span>';
+    return '<button type="button" class="link-filter if-company" data-company="' + escapeHtml(company) +
+        '" title="Show only this client" onclick="setFilters({company: this.dataset.company})">' + escapeHtml(company) + '</button>';
+}
+function connectorCell(systemType, placeholder) {
+    if (!systemType) return '<span class="score-unset">' + placeholder + '</span>';
+    const badgeClass = systemType.toLowerCase().replace(' ', '-');
+    const connector = connectorFor(systemType);
+    if (!connector) return '<span class="badge badge-' + badgeClass + '">' + escapeHtml(systemType) + '</span>';
+    return '<button type="button" class="badge badge-' + badgeClass + ' if-badge" data-connector="' + connector.key +
+        '" title="Show only ' + escapeHtml(connector.label) + '" onclick="setFilters({connector: this.dataset.connector})">' + escapeHtml(systemType) + '</button>';
+}
+function emptyRows(message) {
+    const filtered = ['q', 'company', 'connector', 'crit', 'todo'].some(k => ifState[k]);
+    return filtered
+        ? '<div class="empty-state"><h3>No interviews match these filters</h3><p><button class="btn btn-sm" onclick="clearFilters()">Clear filters</button></p></div>'
+        : '<div class="empty-state">' + message + '</div>';
+}
+
+// The list refreshes every few seconds: keep keyboard focus on the same row.
+function focusedRowSelector() {
+    const row = document.activeElement?.closest?.('.row-link');
+    if (!row) return null;
+    return row.dataset.threadId
+        ? '.row-link[data-thread-id="' + CSS.escape(row.dataset.threadId) + '"]'
+        : '.row-link[data-session-id="' + CSS.escape(row.dataset.sessionId) + '"]';
+}
+
 async function loadSessions() {
-    if (loadingSessions) return;
+    if (loadingSessions) { reloadQueued = true; return; }
     loadingSessions = true;
+    const showActive = ifState.status !== 'completed';
+    const showCompleted = ifState.status === 'all' || ifState.status === 'completed';
+    const query = filterQuery();
+    const activeQuery = ifState.status === 'stalled' ? (query ? query + '&' : '') + 'stalled=1' : query;
     try {
-        const [response, activeResponse] = await Promise.all([
-            fetch('/api/sessions?page=' + interviewPages.completed + '&page_size=' + interviewPageSizes.completed),
-            fetch('/api/interviews/in-progress?page=' + interviewPages.active + '&page_size=' + interviewPageSizes.active)
+        const [completedPage, activePage] = await Promise.all([
+            showCompleted ? fetchPage('/api/sessions', 'completed', query) : null,
+            showActive && !completedOnly() ? fetchPage('/api/interviews/in-progress', 'active', activeQuery) : null,
         ]);
-        if (!response.ok || !activeResponse.ok || response.redirected || activeResponse.redirected) {
-            throw new Error('Unable to load interviews. Please check your login.');
+        const focus = focusedRowSelector();
+        document.getElementById('activeCard').hidden = !showActive;
+        document.getElementById('completedCard').hidden = !showCompleted;
+        if (activePage) renderActive(activePage);
+        else if (showActive) {
+            document.getElementById('inProgressCount').textContent = '';
+            document.getElementById('activePager').innerHTML = '';
+            document.getElementById('inProgressTable').innerHTML = '<div class="empty-state">Criticality and admin actions exist once an interview is completed. Remove those filters to see interviews in progress.</div>';
         }
-        const completedPage = await response.json();
-        const activePage = await activeResponse.json();
-        const sessions = completedPage.items;
-        const active = activePage.items;
-        renderInterviewPager('active', activePage);
-        renderInterviewPager('completed', completedPage);
-        document.getElementById('inProgressCount').textContent = activePage.total + ' in progress';
-        let activeHtml = '<table><thead><tr><th>Company</th><th>Target system</th><th>System type</th><th>User</th><th>Status</th><th>Progress</th><th>Actions</th></tr></thead><tbody>';
-        active.forEach(s => {
-            activeHtml += '<tr><td>' + escapeHtml(s.company || 'Not entered yet') + '</td>';
-            activeHtml += '<td>' + escapeHtml(s.target_system || 'Not entered yet') + '</td>';
-            activeHtml += '<td>' + escapeHtml(s.system_type || 'Not selected yet') + '</td>';
-            activeHtml += '<td>' + escapeHtml(s.owner) + '</td>';
-            activeHtml += '<td>' + escapeHtml(s.status_label) + '</td>';
-            activeHtml += '<td style="min-width:130px"><div>' + s.progress + '%</div><progress aria-label="Questionnaire completion" max="100" value="' + s.progress + '" style="width:100%;accent-color:var(--accent-primary)"></progress></td>';
-            activeHtml += '<td><button class="btn btn-sm" data-thread-id="' + escapeHtml(s.thread_id).replace(/"/g, '&quot;') + '" onclick="viewSession(this.dataset.threadId, true)">View</button></td></tr>';
-        });
-        activeHtml += '</tbody></table>';
-        document.getElementById('inProgressTable').innerHTML = active.length ? activeHtml : '<div class="empty-state">No interviews in progress</div>';
-        const container = document.getElementById('sessionsTable');
-        document.getElementById('sessionCount').textContent = completedPage.total + ' completed';
-
-        if (sessions.length === 0) {
-            container.innerHTML = '<div class="empty-state"><h3>No interviews yet</h3><p>Interviews will appear here once users start the onboarding process.</p></div>';
-            return;
-        }
-
-        let html = '<table><thead><tr><th>Company</th><th>Target system</th><th>System type</th><th>Completeness</th><th>Criticality</th><th>Date</th><th>Actions</th></tr></thead><tbody>';
-        sessions.forEach(s => {
-            const dateStr = s.created_at ? new Date(s.created_at).toLocaleDateString() : 'N/A';
-            const badgeClass = s.system_type ? s.system_type.toLowerCase().replace(' ', '-') : 'generic';
-            html += '<tr>';
-            html += '<td style="color:var(--text-primary);font-weight:500;">' + escapeHtml(s.company || 'N/A') + '</td>';
-            html += '<td>' + escapeHtml(s.target_system || 'N/A') + '</td>';
-            html += '<td><span class="badge badge-' + badgeClass + '">' + escapeHtml(s.system_type || 'N/A') + '</span></td>';
-            html += '<td class="score-cell">' + formatScore(s.completeness_score) + (s.completeness_score == null ? '' : '%') + '</td>';
-            html += '<td class="score-cell">' + (s.effective_criticality == null ? '<span class="score-unset">Not set</span>' : formatScore(s.effective_criticality) + suggestedTag(s)) + '</td>';
-            html += '<td>' + dateStr + '</td>';
-            html += '<td><button class="btn btn-sm" onclick="viewSession(' + s.id + ')">View</button></td>';
-            html += '</tr>';
-        });
-        html += '</tbody></table>';
-        container.innerHTML = html;
+        if (completedPage) renderCompleted(completedPage);
+        renderSummary(activePage ? activePage.total : null, completedPage ? completedPage.total : null);
+        if (focus) document.querySelector(focus)?.focus();
     } catch (err) {
-        showToast('Failed to load sessions: ' + err.message, 'error');
+        showToast('Failed to load interviews: ' + err.message, 'error');
     } finally {
         loadingSessions = false;
+        if (reloadQueued) { reloadQueued = false; loadSessions(); }
     }
 }
 
-async function viewSession(id, checkpoint = false) {
-    await openInterviewDetails(id, checkpoint);
+async function fetchPage(endpoint, group, query) {
+    const response = await fetch(endpoint + '?page=' + interviewPages[group] + '&page_size=' + interviewPageSizes[group] + (query ? '&' + query : ''));
+    if (!response.ok || response.redirected) throw new Error('Unable to load interviews. Please check your login.');
+    return response.json();
 }
-function closeSessionModal() {
-    closeInterviewDetails();
+
+function designCell(s) {
+    if (!s.design_generated_at) return '<span class="score-unset">Not generated</span>';
+    const when = '<span title="' + escapeHtml(new Date(s.design_generated_at).toLocaleString()) + '">' + formatDate(s.design_generated_at) + '</span>';
+    return s.design_outdated
+        ? when + ' <span class="warn-tag" title="An owner answer or the answer review changed after the design was generated">outdated</span>'
+        : '<span class="ok-tag">' + when + '</span>';
+}
+
+function rowLabel(s, fallback) {
+    return escapeHtml('Open interview ' + ([s.company, s.target_system].filter(Boolean).join(', ') || fallback));
+}
+
+function renderActive(page) {
+    renderInterviewPager('active', page);
+    document.getElementById('inProgressCount').textContent = page.total + ' in progress';
+    if (!page.items.length) {
+        document.getElementById('inProgressTable').innerHTML = emptyRows('No interviews in progress');
+        return;
+    }
+    let html = '<table><thead><tr><th>Client</th><th>Target system</th><th>Connector</th><th class="hide-sm">User</th><th class="hide-sm">Status</th><th>Progress</th><th>Last activity</th><th><span class="visually-hidden">Action</span></th></tr></thead><tbody>';
+    page.items.forEach(s => {
+        const thread = escapeHtml(s.thread_id).replace(/"/g, '&quot;');
+        html += '<tr class="row-link" tabindex="0" data-thread-id="' + thread + '" aria-label="' + rowLabel(s, 'in progress') + '">';
+        html += '<td>' + companyCell(s.company, 'Not entered yet') + '</td>';
+        html += '<td>' + (s.target_system ? escapeHtml(s.target_system) : '<span class="score-unset">Not entered yet</span>') + '</td>';
+        html += '<td>' + connectorCell(s.system_type, 'Not selected yet') + '</td>';
+        html += '<td class="hide-sm">' + escapeHtml(s.owner) + '</td>';
+        html += '<td class="hide-sm">' + escapeHtml(s.status_label) + '</td>';
+        html += '<td style="min-width:130px"><div>' + s.progress + '%</div><progress aria-label="Questionnaire completion" max="100" value="' + s.progress + '" style="width:100%;accent-color:var(--accent-primary)"></progress></td>';
+        html += '<td style="white-space:nowrap">' + (s.updated_at
+            ? '<span title="' + escapeHtml(new Date(s.updated_at).toLocaleString()) + '">' + timeAgo(s.updated_at) + '</span>'
+            : '<span class="score-unset">Unknown</span>') + stalledTag(s) + '</td>';
+        html += '<td class="if-actions"><button class="btn btn-sm" data-thread-id="' + thread + '" onclick="openInterviewDetails(this.dataset.threadId, true)">Open</button></td></tr>';
+    });
+    document.getElementById('inProgressTable').innerHTML = html + '</tbody></table>';
+}
+
+function renderCompleted(page) {
+    renderInterviewPager('completed', page);
+    document.getElementById('sessionCount').textContent = page.total + ' completed';
+    if (!page.items.length) {
+        document.getElementById('sessionsTable').innerHTML = emptyRows('<h3>No interviews yet</h3><p>Interviews appear here once users complete the onboarding.</p>');
+        return;
+    }
+    let html = '<table><thead><tr><th>Client</th><th>Target system</th><th>Connector</th><th class="num">Completeness</th><th class="num">Criticality</th><th class="hide-sm">Date</th><th class="hide-sm">Solution Design</th><th><span class="visually-hidden">Action</span></th></tr></thead><tbody>';
+    page.items.forEach(s => {
+        const attention = [];
+        if (s.open_points) attention.push(s.open_points + ' to clarify');
+        if (s.owner_answers_pending_review) attention.push('Owner answer to review');
+        html += '<tr class="row-link" tabindex="0" data-session-id="' + Number(s.id) + '" aria-label="' + rowLabel(s, 'completed') + '">';
+        html += '<td>' + companyCell(s.company, 'Unknown client') + '</td>';
+        html += '<td>' + escapeHtml(s.target_system || 'Unnamed system') + (attention.length ? '<div class="if-sub">' + escapeHtml(attention.join(' · ')) + '</div>' : '') + '</td>';
+        html += '<td>' + connectorCell(s.system_type, 'Not set') + '</td>';
+        html += '<td class="num score-cell">' + formatScore(s.completeness_score) + (s.completeness_score == null ? '' : '%') + '</td>';
+        html += '<td class="num score-cell">' + (s.effective_criticality == null ? '<span class="score-unset">Not set</span>' : formatScore(s.effective_criticality) + suggestedTag(s)) + '</td>';
+        html += '<td class="hide-sm">' + formatDate(s.created_at) + '</td>';
+        html += '<td class="hide-sm">' + designCell(s) + '</td>';
+        html += '<td class="if-actions"><button class="btn btn-sm" onclick="openInterviewDetails(' + Number(s.id) + ')">Open</button></td>';
+        html += '</tr>';
+    });
+    document.getElementById('sessionsTable').innerHTML = html + '</tbody></table>';
 }
 </script>
-<script src="{{ url_for('static', filename='interview-details.js') }}"></script>
 {% endblock %}
 '''
 
@@ -1528,6 +1978,7 @@ CLIENTS_TEMPLATE = '''
 .cl-list { display: grid; gap: 16px; }
 .cl-client { background: var(--bg-card); border: 1px solid var(--border-color); border-radius: 12px; overflow: hidden; }
 .cl-head { display: flex; align-items: center; justify-content: space-between; gap: 16px; padding: 18px 20px; border-bottom: 1px solid var(--border-color); }
+.cl-name a { color: inherit; }
 .cl-name { font-size: 16px; line-height: 24px; font-weight: 500; color: var(--text-primary); }
 .cl-meta { margin-top: 2px; display: flex; flex-wrap: wrap; align-items: center; gap: 6px 12px; font-size: 12px; color: var(--text-muted); }
 .cl-meta .cluster-tag { min-width: 0; height: 20px; font-size: 11px; }
@@ -1536,7 +1987,7 @@ CLIENTS_TEMPLATE = '''
 .cl-table { width: 100%; border-collapse: collapse; table-layout: fixed; }
 /* Same column widths in every client card, so the columns line up down the page. */
 .cl-table th:nth-child(2) { width: 104px; } .cl-table th:nth-child(3) { width: 128px; } .cl-table th:nth-child(4) { width: 120px; }
-.cl-table th:nth-child(5) { width: 150px; } .cl-table th:nth-child(6) { width: 104px; } .cl-table th:nth-child(7) { width: 168px; }
+.cl-table th:nth-child(5) { width: 150px; } .cl-table th:nth-child(6) { width: 104px; } .cl-table th:nth-child(7) { width: 136px; } .cl-table th:nth-child(8) { width: 168px; }
 .cl-system { overflow-wrap: anywhere; }
 .cl-table th { text-align: left; font-weight: 400; font-size: 12px; color: var(--text-muted); padding: 10px 20px; border-bottom: 1px solid var(--border-color); }
 .cl-table td { padding: 12px 20px; border-bottom: 1px solid var(--border-color); font-size: 13px; color: var(--text-secondary); vertical-align: middle; }
@@ -1560,7 +2011,7 @@ CLIENTS_TEMPLATE = '''
     .cl-search { width: 100%; }
     .cl-table .hide-sm { display: none; }
     .cl-table th, .cl-table td { padding-left: 14px; padding-right: 14px; }
-    .cl-table th:nth-child(2) { width: 72px; } .cl-table th:nth-child(5) { width: 120px; } .cl-table th:nth-child(7) { width: 132px; }
+    .cl-table th:nth-child(2) { width: 72px; } .cl-table th:nth-child(5) { width: 120px; } .cl-table th:nth-child(8) { width: 132px; }
 }
 </style>
 
@@ -1582,14 +2033,23 @@ const CL_CLUSTERS = {
     'Target DB': {tag: 'DB', color: 'var(--cluster-db)'},
     'LDAP': {tag: 'LDAP', color: 'var(--cluster-ldap)'},
 };
-const CL_THRESHOLD = 70;
+const CL_THRESHOLD = {{ threshold }};
 let clientSessions = [];
+window.onInterviewChanged = () => loadClients();
+const INTERVIEWS_URL = "{{ url_for('interviews_page') }}";
 
 document.addEventListener('DOMContentLoaded', () => {
     let timer;
-    document.getElementById('clientSearch').addEventListener('input', () => {
+    const search = document.getElementById('clientSearch');
+    search.value = new URLSearchParams(location.search).get('q') || '';
+    search.addEventListener('input', () => {
         clearTimeout(timer);
-        timer = setTimeout(renderClients, 120);
+        timer = setTimeout(() => {
+            const url = new URL(location.href);
+            if (search.value.trim()) url.searchParams.set('q', search.value.trim()); else url.searchParams.delete('q');
+            history.replaceState(history.state, '', url);
+            renderClients();
+        }, 120);
     });
     loadClients();
 });
@@ -1651,7 +2111,9 @@ function clientCard(company, sessions) {
     const latest = sessions.map(s => s.created_at).filter(Boolean).sort().pop();
     const many = sessions.length > 1;
     let html = '<section class="cl-client" aria-label="' + escapeHtml(company) + '">';
-    html += '<div class="cl-head"><div><div class="cl-name">' + escapeHtml(company) + '</div>';
+    const companyLink = company === 'Unknown client' ? escapeHtml(company)
+        : '<a class="link-filter" href="' + INTERVIEWS_URL + '?' + new URLSearchParams({company}).toString() + '" title="All interviews of this client, in progress included">' + escapeHtml(company) + '</a>';
+    html += '<div class="cl-head"><div><div class="cl-name">' + companyLink + '</div>';
     html += '<div class="cl-meta">' + types.map(connectorTag).join('') + '<span>' + sessions.length +
         (many ? ' target systems' : ' target system') + ' · last interview ' + formatDate(latest) + '</span></div></div>';
     if (many) {
@@ -1660,20 +2122,25 @@ function clientCard(company, sessions) {
     }
     html += '</div>';
     html += '<table class="cl-table"><thead><tr><th>Target system</th><th>Connector</th><th class="hide-sm">Interview</th>' +
-        '<th class="num hide-sm">Completeness</th><th class="num">Criticality</th><th class="num hide-sm">To clarify</th><th class="act"><span class="visually-hidden">Action</span></th></tr></thead><tbody>';
+        '<th class="num hide-sm">Completeness</th><th class="num">Criticality</th><th class="num hide-sm">To clarify</th><th class="hide-sm">Solution Design</th><th class="act"><span class="visually-hidden">Action</span></th></tr></thead><tbody>';
     sessions.forEach(s => {
         const crit = s.effective_criticality;
         const critHtml = crit == null ? '<span class="cl-none">Not set</span>'
             : '<span class="' + (crit >= CL_THRESHOLD ? 'cl-critical' : 'cl-open') + '">' + formatScore(crit) + '</span>' + suggestedTag(s);
-        const open = s.open_points == null ? '<span class="cl-none">Not reviewed</span>'
+        const open = s.owner_answers_pending_review ? '<span class="cl-open">Owner answer to review</span>'
+            : s.open_points == null ? '<span class="cl-none">Not reviewed</span>'
             : s.open_points ? '<span class="cl-open">' + s.open_points + '</span>' : '<span class="cl-none">None</span>';
-        html += '<tr>';
+        html += '<tr class="row-link" tabindex="0" data-session-id="' + Number(s.id) + '" aria-label="' + escapeHtml('Open interview ' + (s.target_system || 'Unnamed system')) + '">';
         html += '<td class="cl-system">' + escapeHtml(s.target_system || 'Unnamed system') + '</td>';
         html += '<td>' + connectorTag(s.system_type) + '</td>';
         html += '<td class="hide-sm">' + formatDate(s.created_at) + '</td>';
         html += '<td class="num hide-sm">' + (s.completeness_score == null ? '<span class="cl-none">—</span>' : formatScore(s.completeness_score) + '%') + '</td>';
         html += '<td class="num">' + critHtml + '</td>';
         html += '<td class="num hide-sm">' + open + '</td>';
+        const designed = s.design_generated_at ? formatDate(s.design_generated_at) : null;
+        html += '<td class="hide-sm">' + (!designed ? '<span class="cl-none">Not generated</span>'
+            : s.design_outdated ? designed + ' <span class="warn-tag" title="An owner answer or the answer review changed after the design was generated">outdated</span>'
+            : '<span class="ok-tag">' + designed + '</span>') + '</td>';
         html += '<td class="act"><button class="btn btn-sm" onclick="generateSolutionDesign(' + Number(s.id) + ', this)">' + (many ? 'Generate' : 'Generate design') + '</button></td>';
         html += '</tr>';
     });
@@ -1711,6 +2178,7 @@ async function runGeneration(btn, busyLabel, request, fallbackName) {
         link.remove();
         URL.revokeObjectURL(url);
         showToast('Downloaded ' + name + (facts ? ' · interview facts included: ' + facts : ''), 'success');
+        loadClients();  // show the new generation date
     } catch (err) {
         showToast('Solution design not generated: ' + err.message, 'error');
     } finally {
@@ -1743,6 +2211,8 @@ def render_page(template_str, **kwargs):
     content_block = content_match.group(1) if content_match else ''
     scripts_block = scripts_match.group(1) if scripts_match else ''
 
+    kwargs.setdefault('stalled_days', STALLED_DAYS)
+    kwargs.setdefault('threshold', CRITICALITY_THRESHOLD)
     full_template = BASE_TEMPLATE.replace('{% block content %}{% endblock %}', content_block)
     full_template = full_template.replace('{% block scripts %}{% endblock %}', scripts_block)
 
@@ -1790,6 +2260,7 @@ def interviews_page():
         INTERVIEWS_TEMPLATE,
         page_title='Interviews',
         active_page='interviews',
+        threshold=CRITICALITY_THRESHOLD,
     )
 
 @app.route('/clients')
@@ -1799,6 +2270,7 @@ def clients_page():
         CLIENTS_TEMPLATE,
         page_title='Clients',
         active_page='clients',
+        threshold=CRITICALITY_THRESHOLD,
     )
 
 class ScoreError(ValueError):
@@ -1828,10 +2300,52 @@ def score_json(value):
     return None if value is None else float(value)
 
 
+def _iso(value):
+    """Naive UTC datetimes from the database, as ISO with an explicit UTC offset."""
+    return value.replace(tzinfo=timezone.utc).isoformat() if value else None
+
+
+def _naive_utc(value):
+    """ISO text (with or without offset) as a naive UTC datetime; None when unreadable."""
+    try:
+        moment = datetime.fromisoformat(value)
+    except (TypeError, ValueError):
+        return None
+    return moment.astimezone(timezone.utc).replace(tzinfo=None) if moment.tzinfo else moment
+
+
+def design_state(s):
+    """When the Solution Design was last generated, and whether the interview changed since.
+
+    The design copies the answers, the owner follow-ups and the open points of the review:
+    a later owner answer or review makes the generated document out of date."""
+    generated = s.design_generated_at
+    if generated is None:
+        return {'design_generated_at': None, 'design_outdated': False}
+    review = s.answer_review if isinstance(s.answer_review, dict) else {}
+    changes = [entry.get('updated_at') for entry in (s.owner_answers or {}).values() if isinstance(entry, dict)]
+    changes.append(review.get('reviewed_at'))
+    changed = [_naive_utc(c) for c in changes if c]
+    return {'design_generated_at': _iso(generated), 'design_outdated': any(c and c > generated for c in changed)}
+
+
+def mark_design_generated(session_ids):
+    """Record the generation; the document is already built, so a failure here only logs."""
+    session_ids = list(session_ids)
+    try:
+        with get_db() as db:
+            now = datetime.utcnow()
+            for s in db.query(OnboardingSession).filter(OnboardingSession.id.in_(session_ids)):
+                s.design_generated_at = now
+            db.commit()
+    except Exception:
+        logger.exception("Could not record the Solution Design generation for sessions %s", session_ids)
+
+
 def session_scores(s):
     """Scores of an interview: manual criticality wins over the suggested one."""
     manual, suggested = score_json(s.criticality_score), score_json(s.suggested_criticality)
-    review = s.answer_review if isinstance(s.answer_review, dict) else None
+    review, pending = current_answer_review(s)
     return {
         'completeness_score': score_json(s.completeness_score),
         'criticality_score': manual,
@@ -1840,6 +2354,8 @@ def session_scores(s):
         'criticality_source': 'manual' if manual is not None else ('suggested' if suggested is not None else None),
         'reviewed': review is not None,
         'open_points': len(open_review_items(review.get('items'))) if review else None,
+        'owner_answers_pending_review': len(pending),
+        **design_state(s),
     }
 
 
@@ -1961,6 +2477,10 @@ def checkpoint_interview(checkpoint, *, include_answers=False):
         'step': step,
         'status_label': INTERVIEW_PHASES.get(step, step.replace('_', ' ').capitalize()),
         'progress': checkpoint.progress,
+        'updated_at': _iso(checkpoint.updated_at),
+        # Unknown activity (saved before the column existed) is not called stalled.
+        'stalled': checkpoint.updated_at is not None
+                   and datetime.utcnow() - checkpoint.updated_at > timedelta(days=STALLED_DAYS),
     }
     if include_answers:
         result['collected_data_original'] = state.get('answers') or {}
@@ -1982,6 +2502,14 @@ def api_in_progress_interviews():
         interviews = [checkpoint_interview(checkpoint) for checkpoint in checkpoints]
         # 100% answers can still be finalizing: completeness is not completion.
         items = [interview for interview in interviews if interview['started'] and interview['step'] != 'completed']
+        filters = interview_filters()
+        # Criticality and open points do not exist yet while an interview is in progress.
+        filters.update(crit='', attention=False, todo='')
+        items = [i for i in items if interview_matches(i, filters) and (not filters['stalled'] or i['stalled'])]
+        if filters['sort'] in ('company', 'target'):
+            items = sort_interviews(items, filters['sort'])
+        else:  # latest activity first; unknown activity last
+            items.sort(key=lambda i: i['updated_at'] or '', reverse=True)
         if request.args.get('page') is not None:
             page, size = interview_pagination()
             page = min(page, max(1, (len(items) + size - 1) // size))
@@ -2008,6 +2536,8 @@ CONNECTOR_CLUSTERS = [
     {'key': 'generic', 'label': 'Generic', 'tag': 'GEN', 'system_types': ['Generic']},
 ]
 CRITICALITY_THRESHOLD = 70
+# An interview in progress with no activity for this many days is "stalled".
+STALLED_DAYS = int(os.getenv("STALLED_DAYS", "7"))
 
 
 def connector_cluster(system_type):
@@ -2076,6 +2606,8 @@ def api_target_systems_overview():
     # Clusters with the most urgent work first; empty clusters last.
     clusters.sort(key=lambda c: (c['systems'] == 0, -c['critical'], -(c['max_criticality'] or -1), -c['systems']))
 
+    clients = client_overview(systems, in_progress)
+    actions = {name: sum(1 for s in systems if pending(s)) for name, pending in INTERVIEW_ACTIONS.items()}
     return jsonify({
         'threshold': CRITICALITY_THRESHOLD,
         'totals': {
@@ -2083,10 +2615,160 @@ def api_target_systems_overview():
             'critical': sum(c['critical'] for c in clusters),
             'unscored': sum(c['unscored'] for c in clusters),
             'in_progress': len(in_progress),
+            'clients': len(clients),
+            'clients_in_progress': sum(1 for c in clients if c['in_progress']),
+            'clients_ready': sum(1 for c in clients if c['status'] == 'ready'),
+            'clients_designed': sum(1 for c in clients if c['status'] == 'designed'),
+            'systems_to_act_on': sum(1 for s in systems if interview_actions(s)),
+            'stalled': sum(1 for c in in_progress if c['stalled']),
+            'designs_outdated': sum(1 for s in systems if s['design_outdated']),
         },
+        'actions': actions,
+        'clients': clients,
         'clusters': clusters,
         'priority': sorted(systems, key=priority_key),
+        'in_progress': sorted(
+            ({k: c[k] for k in ('thread_id', 'company', 'target_system', 'system_type', 'progress', 'status_label',
+                                'updated_at', 'stalled')} for c in in_progress),
+            key=lambda c: c['updated_at'] or '', reverse=True),
     })
+
+
+def client_overview(systems, in_progress):
+    """One row per client, matched on the name without case or extra spaces.
+
+    Status: 'review' while a completed system still needs an admin action,
+    else 'in_progress' while an interview is still running, else 'designed' once an up-to-date
+    Solution Design covers every system, else 'ready' for the Solution Design."""
+    clients = {}
+
+    def client(company):
+        name = ' '.join((company or '').split())
+        return clients.setdefault(_fold(name), {
+            'company': name or None, 'systems': 0, 'in_progress': 0, 'connectors': set(), 'critical': 0,
+            'max_criticality': None, 'open_points': 0, 'owner_answers_pending_review': 0, 'to_act_on': 0,
+            'completeness': [], 'last_interview': None, 'stalled': 0, 'last_activity': None,
+            'designed': 0, 'designs_outdated': 0, 'last_design': None,
+        })
+
+    for s in systems:
+        c = client(s['company'])
+        c['systems'] += 1
+        c['connectors'].add(s['cluster'])
+        crit = s['criticality_score']
+        if crit is not None:
+            c['max_criticality'] = crit if c['max_criticality'] is None else max(c['max_criticality'], crit)
+            c['critical'] += crit >= CRITICALITY_THRESHOLD
+        c['open_points'] += s['open_points'] or 0
+        c['owner_answers_pending_review'] += s['owner_answers_pending_review'] or 0
+        c['to_act_on'] += bool(interview_actions(s))
+        c['completeness'].append(s['completeness_score'])
+        if s['created_at'] and (c['last_interview'] is None or s['created_at'] > c['last_interview']):
+            c['last_interview'] = s['created_at']
+        if s['design_generated_at']:
+            c['designed'] += 1
+            c['designs_outdated'] += s['design_outdated']
+            c['last_design'] = max(c['last_design'] or '', s['design_generated_at'])
+    for item in in_progress:
+        c = client(item['company'])
+        c['in_progress'] += 1
+        c['stalled'] += item['stalled']
+        if item['updated_at']:
+            c['last_activity'] = max(c['last_activity'] or '', item['updated_at'])
+        if item['system_type']:
+            c['connectors'].add(connector_cluster(item['system_type']))
+
+    rows = []
+    for c in clients.values():
+        c['avg_completeness'] = _average(c.pop('completeness'))
+        c['connectors'] = [k['key'] for k in CONNECTOR_CLUSTERS if k['key'] in c['connectors']]
+        c['status'] = ('review' if c['to_act_on'] else 'in_progress' if c['in_progress'] or not c['systems']
+                       else 'designed' if c['designed'] == c['systems'] and not c['designs_outdated'] else 'ready')
+        rows.append(c)
+    # Most urgent first: critical systems, then the highest criticality, then the most open work.
+    rows.sort(key=lambda c: (-c['critical'], -(c['max_criticality'] if c['max_criticality'] is not None else -1),
+                             -(c['to_act_on'] + c['open_points']), _fold(c['company']) or '\uffff'))
+    return rows
+
+
+CRITICALITY_BANDS = ('high', 'medium', 'low', 'unset')
+INTERVIEW_SORTS = ('date', 'priority', 'company', 'target')
+# Admin actions on a completed interview, in the order they are usually done.
+INTERVIEW_ACTIONS = {
+    'review': lambda s: not s.get('reviewed'),                                  # answers never reviewed
+    'confirm': lambda s: s.get('criticality_source') == 'suggested',            # suggestion to confirm
+    'owner': lambda s: bool(s.get('owner_answers_pending_review')),             # owner answer to review
+    'clarify': lambda s: bool(s.get('open_points')),                            # points to clarify
+}
+
+
+def interview_actions(item):
+    return [name for name, pending in INTERVIEW_ACTIONS.items() if pending(item)]
+
+
+def criticality_band(score):
+    if score is None:
+        return 'unset'
+    return 'high' if score >= CRITICALITY_THRESHOLD else 'medium' if score >= 40 else 'low'
+
+
+def _fold(value):
+    return ' '.join((value or '').split()).casefold()
+
+
+def interview_filters():
+    """Filters shared by both interview lists; an unknown value is a 400, not an empty list."""
+    from flask import abort
+    args = request.args
+    filters = {
+        'q': _fold(args.get('q')),
+        'company': _fold(args.get('company')),
+        'connector': args.get('connector') or '',
+        'crit': args.get('crit') or '',
+        'attention': args.get('attention') == '1',
+        'todo': args.get('todo') or '',
+        'stalled': args.get('stalled') == '1',
+        'sort': args.get('sort') or 'date',
+    }
+    if filters['todo'] and filters['todo'] != 'any' and filters['todo'] not in INTERVIEW_ACTIONS:
+        abort(400)
+    if filters['connector'] and filters['connector'] not in {c['key'] for c in CONNECTOR_CLUSTERS}:
+        abort(400)
+    if filters['crit'] and filters['crit'] not in CRITICALITY_BANDS:
+        abort(400)
+    if filters['sort'] not in INTERVIEW_SORTS:
+        abort(400)
+    return filters
+
+
+def interview_matches(item, filters):
+    """Text, client and connector apply to every interview; criticality and open points
+    exist only once an interview is completed, so they only narrow completed ones."""
+    if filters['q'] and not any(filters['q'] in _fold(item.get(k)) for k in ('company', 'target_system')):
+        return False
+    if filters['company'] and _fold(item.get('company')) != filters['company']:
+        return False
+    if filters['connector'] and not (item.get('system_type') and connector_cluster(item['system_type']) == filters['connector']):
+        return False
+    if filters['crit'] and criticality_band(item.get('effective_criticality')) != filters['crit']:
+        return False
+    if filters['attention'] and not (item.get('open_points') or item.get('owner_answers_pending_review')):
+        return False
+    if filters['todo']:
+        actions = interview_actions(item)
+        if not (actions if filters['todo'] == 'any' else filters['todo'] in actions):
+            return False
+    return True
+
+
+def sort_interviews(items, sort):
+    if sort == 'priority':
+        return sorted(items, key=lambda s: priority_key({**s, 'criticality_score': s['effective_criticality']}))
+    if sort == 'company':
+        return sorted(items, key=lambda s: (_fold(s['company']) or '￿', _fold(s['target_system'])))
+    if sort == 'target':
+        return sorted(items, key=lambda s: (_fold(s['target_system']) or '￿', _fold(s['company'])))
+    return items  # 'date': the query already returns newest first
 
 
 def interview_pagination():
@@ -2110,63 +2792,66 @@ def interview_page(items, total, page, size):
 @app.route('/api/sessions', methods=['GET'])
 @login_required
 def api_get_sessions():
+    filters = interview_filters()
+    paged = request.args.get('page') is not None
+    if paged:
+        page, size = interview_pagination()
     with get_db() as db:
-        query = db.query(OnboardingSession).order_by(OnboardingSession.created_at.desc(), OnboardingSession.id.desc())
-        paged = request.args.get('page') is not None
-        if paged:
-            page, size = interview_pagination()
-            total = query.count()
-            page = min(page, max(1, (total + size - 1) // size))
-            query = query.offset((page - 1) * size).limit(size)
-        sessions = query.all()
+        sessions = db.query(OnboardingSession).order_by(OnboardingSession.created_at.desc(), OnboardingSession.id.desc()).all()
         result = []
         for s in sessions:
-            collected_original = s.collected_data_original
-            collected_english = s.collected_data_english
-            if isinstance(collected_original, str):
-                try:
-                    collected_original = json.loads(collected_original)
-                except:
-                    collected_original = {}
-            if isinstance(collected_english, str):
-                try:
-                    collected_english = json.loads(collected_english)
-                except:
-                    collected_english = {}
-
-            result.append({
+            item = {
                 'id': s.id,
                 'company': s.company,
                 'target_system': s.target_system,
                 'system_type': s.system_type,
                 'created_at': s.created_at.isoformat() if s.created_at else None,
                 **session_scores(s),
-                'collected_data_original': collected_original or {},
-                'collected_data_english': collected_english or {}
-            })
-        return jsonify(interview_page(result, total, page, size) if paged else result)
+            }
+            if not interview_matches(item, filters):
+                continue
+            # The paged list is a table: it never shows the answers, so it does not send them.
+            if not paged:
+                item['collected_data_original'] = answer_map(s.collected_data_original)
+                item['collected_data_english'] = answer_map(s.collected_data_english)
+            result.append(item)
+    result = sort_interviews(result, filters['sort'])
+    if not paged:
+        return jsonify(result)
+    total = len(result)
+    page = min(page, max(1, (total + size - 1) // size))
+    return jsonify(interview_page(result[(page - 1) * size:page * size], total, page, size))
+
+
+@app.route('/api/interviews/facets', methods=['GET'])
+@login_required
+def api_interview_facets():
+    """Clients and connectors to filter by, counted over completed and in-progress interviews."""
+    with get_db() as db:
+        companies = [c for (c,) in db.query(OnboardingSession.company).all()]
+        for checkpoint in db.query(OnboardingChatCheckpoint).all():
+            item = checkpoint_interview(checkpoint)
+            if item['started'] and item['step'] != 'completed':
+                companies.append(item['company'])
+    names = {}
+    for company in companies:
+        if company and company.strip():
+            names.setdefault(_fold(company), ' '.join(company.split()))
+    return jsonify({
+        'companies': sorted(names.values(), key=str.casefold),
+        'connectors': [{'key': c['key'], 'label': c['label'], 'tag': c['tag'], 'system_types': c['system_types']}
+                       for c in CONNECTOR_CLUSTERS],
+        'criticality_threshold': CRITICALITY_THRESHOLD,
+    })
 
 @app.route('/api/sessions/<int:session_id>', methods=['GET'])
 @login_required
 def api_get_session(session_id):
     with get_db() as db:
-        s = db.query(OnboardingSession).filter(OnboardingSession.id == session_id).first()
+        s = db.get(OnboardingSession, session_id)
         if not s:
             return jsonify({'error': 'Session not found'}), 404
-
-        collected_original = s.collected_data_original
-        collected_english = s.collected_data_english
-        if isinstance(collected_original, str):
-            try:
-                collected_original = json.loads(collected_original)
-            except:
-                collected_original = {}
-        if isinstance(collected_english, str):
-            try:
-                collected_english = json.loads(collected_english)
-            except:
-                collected_english = {}
-
+        review, pending = current_answer_review(s)
         return jsonify({
             'id': s.id,
             'company': s.company,
@@ -2174,12 +2859,84 @@ def api_get_session(session_id):
             'system_type': s.system_type,
             'created_at': s.created_at.isoformat() if s.created_at else None,
             **session_scores(s),
-            'answer_review': s.answer_review if isinstance(s.answer_review, dict) else None,
-            # Only in the detail view: who carried out the interview.
+            'answer_review': review,
+            'pending_owner_questions': sorted(pending),
             'owner': s.owner,
-            'collected_data_original': collected_original or {},
-            'collected_data_english': collected_english or {}
+            'owner_answers': s.owner_answers or {},
+            'questions': saved_questionnaire(db, s),
+            'collected_data_original': answer_map(s.collected_data_original),
+            'collected_data_english': review_source({}, answer_map(s.collected_data_english)),
         })
+
+
+def answer_map(value):
+    if isinstance(value, str):
+        try:
+            value = json.loads(value)
+        except ValueError:
+            return {}
+    return value if isinstance(value, dict) else {}
+
+
+def saved_questionnaire(db, s):
+    checkpoint = db.get(OnboardingChatCheckpoint, s.thread_id) if s.thread_id else None
+    if checkpoint is None:
+        return []
+    questions = checkpoint_interview(checkpoint, include_answers=True)['questions']
+    if not isinstance(questions, list):
+        return []
+    return [q for q in questions if isinstance(q, str) and q.strip()]
+
+
+def current_answer_review(s):
+    review = s.answer_review if isinstance(s.answer_review, dict) else None
+    reviewed_at = (review or {}).get('reviewed_at') or ''
+    pending = {
+        question for question, entry in (s.owner_answers or {}).items()
+        if entry['updated_at'] > reviewed_at
+    }
+    if review and pending:
+        review = {**review, 'items': [
+            item for item in review.get('items', []) if item['question'].strip() not in pending
+        ]}
+    return review, pending
+
+
+@app.route('/api/sessions/<int:session_id>/owner-answer', methods=['PUT'])
+@login_required
+def api_save_owner_answer(session_id):
+    data = request.get_json(silent=True)
+    if not isinstance(data, dict):
+        return jsonify({'error': 'Question and owner answer are required'}), 400
+    question, answer = data.get('question'), data.get('answer')
+    if not isinstance(question, str) or not question.strip():
+        return jsonify({'error': 'Question is required'}), 400
+    if not isinstance(answer, str) or not answer.strip() or len(answer.strip()) > 10000:
+        return jsonify({'error': 'Enter an owner answer of 1 to 10,000 characters'}), 400
+    question, answer = question.strip(), answer.strip()
+    with get_db() as db:
+        s = db.get(OnboardingSession, session_id, with_for_update=True)
+        if not s:
+            return jsonify({'error': 'Session not found'}), 404
+        saved = s.owner_answers or {}
+        review = s.answer_review if isinstance(s.answer_review, dict) else {}
+        questions = {
+            *saved_questionnaire(db, s), *answer_map(s.collected_data_original),
+            *review_source({}, answer_map(s.collected_data_english)), *saved,
+            *(item['question'] for item in review.get('items', [])),
+        }
+        if question not in {q.strip() for q in questions}:
+            return jsonify({'error': 'Question does not belong to this interview'}), 400
+        previous = saved.get(question, {})
+        if previous.get('answer') == answer:
+            return jsonify({'owner_answer': previous})
+        if data.get('updated_at') != previous.get('updated_at'):
+            return jsonify({'error': 'This answer changed. Refresh the interview before editing again'}), 409
+        entry = {'answer': answer, 'updated_at': datetime.now(timezone.utc).isoformat(timespec='microseconds')}
+        s.owner_answers = {**saved, question: entry}
+        s.suggested_criticality = None
+        db.commit()
+        return jsonify({'owner_answer': entry})
 
 
 @app.route('/api/sessions/<int:session_id>', methods=['PATCH'])
@@ -2217,25 +2974,29 @@ def api_review_session(session_id):
         s = db.get(OnboardingSession, session_id)
         if not s:
             return jsonify({'error': 'Session not found'}), 404
-        original, english = s.collected_data_original, s.collected_data_english
-        if isinstance(original, str):
-            try:
-                original = json.loads(original)
-            except ValueError:
-                original = {}
-        if isinstance(english, str):
-            try:
-                english = json.loads(english)
-            except ValueError:
-                english = {}
-        answers = review_source(original, english)
+        owner_answers = s.owner_answers
+        answers = _session_answers(s)
+        present = {question.strip() for question in answers}
+        previous_review = s.answer_review if isinstance(s.answer_review, dict) else {}
+        questions = saved_questionnaire(db, s) + [
+            item['question'] for item in previous_review.get('items', [])
+        ]
         if not answers:
             return jsonify({'error': 'This interview has no answers to review'}), 400
+        for question in questions:
+            if question.strip() not in present:
+                answers[question] = ''
+                present.add(question.strip())
         try:
             review = review_payload(review_answers(answers, _review_llm))
         except ReviewError as e:
             logger.warning("Answer review failed for session %s: %s", session_id, e)
             return jsonify({'error': 'The answer review could not be completed: ' + str(e)}), 502
+        s = db.get(OnboardingSession, session_id, with_for_update=True, populate_existing=True)
+        if s is None:
+            return jsonify({'error': 'Session not found'}), 404
+        if s.owner_answers != owner_answers:
+            return jsonify({'error': 'Owner answers changed during review. Run the review again'}), 409
         weights = {
             (q or '').strip(): w for q, w in db.query(Question.question, Question.criticality_score)
             .filter(Question.system_type == s.system_type)
@@ -2292,25 +3053,9 @@ def _build_llm_prompt(session_obj, scope="full"):
 
     scope="system" asks only for the target-system chapter used in the combined document.
     """
-    original = session_obj.collected_data_original
-    english = session_obj.collected_data_english
-
-    if isinstance(original, str):
-        try:
-            original = json.loads(original)
-        except Exception:
-            original = {}
-
-    if isinstance(english, str):
-        try:
-            english = json.loads(english)
-        except Exception:
-            english = {}
-
-    interview_data = english or original or {}
     interview_data = {
         str(k).strip(): str(v).strip()
-        for k, v in interview_data.items()
+        for k, v in _session_answers(session_obj).items()
         if str(k).strip() and str(v).strip()
     }
 
@@ -2435,6 +3180,9 @@ System Type:
 {system_type}
 
 INTERVIEW DATA
+
+Use the system owner's latest follow-up to supplement the initial answer.
+When the follow-up explicitly corrects an initial detail, use the correction.
 
 {qa_text}
 
@@ -2675,23 +3423,33 @@ The standard architecture consists of the central repository (database), the web
 
 
 def _session_answers(session_obj):
-    original, english = session_obj.collected_data_original, session_obj.collected_data_english
-    if isinstance(original, str):
-        try:
-            original = json.loads(original)
-        except ValueError:
-            original = {}
-    if isinstance(english, str):
-        try:
-            english = json.loads(english)
-        except ValueError:
-            english = {}
-    return review_source(original, english)
+    original = answer_map(session_obj.collected_data_original)
+    english = review_source({}, answer_map(session_obj.collected_data_english))
+    owner_answers = getattr(session_obj, 'owner_answers', None)
+    if not owner_answers:
+        return review_source(original, english)
+    answers = dict(original)
+    answers.update({q: value for q, value in english.items() if has_answer(value)})
+    keys = {q.strip(): q for q in answers}
+    for question, entry in owner_answers.items():
+        key = keys.get(question, question)
+        initial = answers.get(key)
+        if isinstance(initial, dict) and 'answer' in initial:
+            initial = initial['answer']
+        follow_up = entry['answer']
+        answers[key] = (
+            f"Initial answer:\n{initial}\n\nSystem owner follow-up (latest):\n{follow_up}"
+            if has_answer(initial) else follow_up
+        )
+    return answers
 
 
 def _review_items(session_obj):
-    review = session_obj.answer_review
-    return review.get('items') if isinstance(review, dict) else None
+    review, pending = current_answer_review(session_obj)
+    items = list((review or {}).get('items') or [])
+    items.extend({'question': question, 'status': 'owner_answer_pending',
+                  'reason': 'The owner follow-up is awaiting review.'} for question in sorted(pending))
+    return items if review or pending else None
 
 
 def _send_docx(doc, filename, reports=()):
@@ -2741,6 +3499,7 @@ def api_generate_solution_design(session_id):
             prompt = _build_llm_prompt(s)
             answers = _session_answers(s)
             company, target, kind = s.company, s.target_system, s.system_type
+            generated_ids = [s.id]
             interview_date = s.created_at.strftime('%d/%m/%Y') if s.created_at else None
             review_items = _review_items(s)
 
@@ -2754,7 +3513,9 @@ def api_generate_solution_design(session_id):
         sd_docx.add_open_points(doc, review_items, heading_level=1)
         sd_docx.add_interview_record(doc, answers, 'Appendix: Onboarding Interview Record', heading_level=1)
         filename = f"{_safe_name(company, 'company')}_IGA_Solution_Design_{_safe_name(target, 'system')}.docx"
-        return _send_docx(doc, filename, [report])
+        response = _send_docx(doc, filename, [report])
+        mark_design_generated(generated_ids)
+        return response
 
     except requests.exceptions.RequestException as e:
         logger.warning("Solution design LLM error for session %s: %s", session_id, e)
@@ -2780,6 +3541,7 @@ def api_generate_all_solution_designs():
             if not sessions:
                 return jsonify({'error': 'No sessions found for this company'}), 404
             systems = [{
+                'id': s.id,
                 'target': s.target_system, 'kind': s.system_type,
                 'prompt': _build_llm_prompt(s, scope='system'),
                 'answers': _session_answers(s),
@@ -2811,8 +3573,10 @@ def api_generate_all_solution_designs():
             sd_docx.add_interview_record(doc, item['answers'], f"{item['target'] or 'N/A'} ({item['kind'] or 'N/A'})",
                                          heading_level=2, page_break=False)
 
-        return _send_docx(doc, f"{_safe_name(company, 'company')}_IGA_Solution_Design_All_Systems.docx",
-                          [report for _, report in results])
+        response = _send_docx(doc, f"{_safe_name(company, 'company')}_IGA_Solution_Design_All_Systems.docx",
+                              [report for _, report in results])
+        mark_design_generated(item['id'] for item in systems)
+        return response
 
     except requests.exceptions.RequestException as e:
         logger.warning("Solution design LLM error for company %s: %s", data.get('company') if data else None, e)

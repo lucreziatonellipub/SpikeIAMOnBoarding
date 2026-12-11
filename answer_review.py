@@ -25,6 +25,9 @@ to an identity governance platform. Your only job is to say, for each answer, wh
 the QUESTION asks for are not provided by the ANSWER. You do not design anything and you do not
 judge whether the answer is a good practice.
 
+Use details from the system owner follow-up together with the initial answer.
+When the follow-up explicitly corrects an initial detail, use the correction.
+
 For every item return:
 - "asked": the specific pieces of information the question explicitly requests, as short phrases
   taken from the question's own wording (1 to 5 phrases). Include only what the question asks.
@@ -164,6 +167,6 @@ def review_answers(answers, llm):
 def review_payload(items):
     """What is stored in OnboardingSession.answer_review."""
     return {
-        "reviewed_at": datetime.now(timezone.utc).replace(microsecond=0).isoformat(),
+        "reviewed_at": datetime.now(timezone.utc).isoformat(timespec="microseconds"),
         "items": items,
     }

@@ -179,3 +179,61 @@ class ReviewEndpointTests(TestCase):
         self.assertFalse(self.client.get(f'/api/sessions/{self.session_id}').json['reviewed'])
         self.assertEqual(self.client.post('/api/sessions/9999/review').status_code, 404)
         self.assertEqual(dashboard.app.test_client().post(f'/api/sessions/{self.session_id}/review').status_code, 302)
+
+    def test_owner_follow_up_preserves_original_and_is_used_after_save(self):
+        url = f'/api/sessions/{self.session_id}'
+        self.client.post(url + '/review')
+        self.client.patch(url, json={'criticality_score': 20})
+        payload = {'question': 'Protocol?', 'answer': 'LDAPS on port 636'}
+        saved = self.client.put(url + '/owner-answer', json=payload)
+        self.assertEqual(saved.status_code, 200)
+        entry = saved.json['owner_answer']
+        self.assertEqual(self.client.put(url + '/owner-answer', json=payload).json['owner_answer'], entry)
+        self.assertEqual(self.client.put(url + '/owner-answer', json={**payload, 'answer': 'Different'}).status_code, 409)
+
+        detail = self.client.get(url).json
+        self.assertEqual(detail['owner_answers']['Protocol?'], entry)
+        self.assertEqual(detail['collected_data_original']['Protocol?'], 'boh')
+        self.assertEqual(detail['collected_data_english']['Protocol?'], 'dunno')
+        self.assertEqual(detail['pending_owner_questions'], ['Protocol?'])
+        self.assertEqual(detail['open_points'], 0)
+        self.assertIsNone(detail['suggested_criticality'])
+        self.assertEqual(detail['effective_criticality'], 20)
+        with Session(self.engine) as db:
+            s = db.get(OnboardingSession, self.session_id)
+            self.assertIn(payload['answer'], dashboard._build_llm_prompt(s))
+            self.assertIn(payload['answer'], dashboard._session_answers(s)['Protocol?'])
+            self.assertEqual(dashboard._review_items(s)[-1]['status'], 'owner_answer_pending')
+
+        def verify_review_input(system, message):
+            self.assertIn(payload['answer'], message)
+            return fake_llm({'Protocol?': 'clear', 'Environments?': 'clear'})(system, message)
+
+        with patch.object(dashboard, '_review_llm', verify_review_input):
+            reviewed = self.client.post(url + '/review')
+        self.assertEqual(reviewed.status_code, 200)
+        self.assertEqual(reviewed.json['owner_answers_pending_review'], 0)
+        self.assertEqual(reviewed.json['suggested_criticality'], 0)
+        self.assertEqual(reviewed.json['effective_criticality'], 20)
+
+    def test_owner_answer_can_fill_a_missing_saved_question(self):
+        url = f'/api/sessions/{self.session_id}'
+        with Session(self.engine) as db:
+            s = db.get(OnboardingSession, self.session_id)
+            s.thread_id = 'completed'
+            db.add(OnboardingChatCheckpoint(
+                thread_id=s.thread_id, owner='alice', progress=100,
+                state_json=json.dumps({'step': 'completed', 'questions': ['Protocol?', 'Backups?']}),
+            ))
+            db.commit()
+        self.assertIn('Backups?', self.client.get(url).json['questions'])
+        self.assertEqual(self.client.put(url + '/owner-answer', json={'question': 'Backups?', 'answer': ' '}).status_code, 400)
+        self.assertEqual(self.client.put(url + '/owner-answer', json={'question': 'Other?', 'answer': 'Daily'}).status_code, 400)
+        self.assertEqual(dashboard.app.test_client().put(url + '/owner-answer', json={'question': 'Backups?', 'answer': 'Daily'}).status_code, 302)
+        response = self.client.put(url + '/owner-answer', json={'question': 'Backups?', 'answer': 'Daily'})
+        self.assertEqual(response.status_code, 200)
+        edited = self.client.put(url + '/owner-answer', json={
+            'question': 'Backups?', 'answer': 'Weekly', 'updated_at': response.json['owner_answer']['updated_at'],
+        })
+        self.assertEqual(edited.status_code, 200)
+        self.assertEqual(self.client.get(url).json['owner_answers']['Backups?']['answer'], 'Weekly')

@@ -121,6 +121,8 @@ DB_HOST=localhost
 DB_PORT=5432
 DB_NAME=iam_onboarding_db
 CHAINLIT_DATABASE_URL=postgresql+asyncpg://postgres:mypass@localhost:5432/iam_onboarding_db
+# Opzionale: giorni senza attività dopo cui un'interview in corso è "stalled" (default 7)
+STALLED_DAYS=7
 ```
 
 ### 5. Installa e Avvia il DB
@@ -173,6 +175,49 @@ criticità delle domande che non ce l'hanno ancora. Non sovrascrive i valori gi�
 impostati dagli admin e non cancella nulla. Non serve rieseguire `create_tables.py`
 o `seed.py`. Se il DB è spento la dashboard mostra
 "Database not reachable": avvia Docker Desktop e poi `docker compose up -d db`.
+
+Per aggiornare il DB senza avviare chat e dashboard, o per controllare che sia
+allineato al codice, c'è `migrate.py` (fa lo stesso aggiornamento di `schema.py`
+e dice cosa ha aggiunto):
+
+```powershell
+.\venv\Scripts\python.exe .\migrate.py --check
+```
+
+```powershell
+.\venv\Scripts\python.exe .\migrate.py
+```
+
+Il primo elenca tabelle e colonne mancanti senza scrivere; il secondo le aggiunge
+e verifica il risultato. Esce con codice 1 se manca ancora qualcosa o il DB non
+risponde. Come all'avvio, aggiunge soltanto: non cancella e non sovrascrive dati.
+
+Le colonne aggiunte da questo rilascio sono `onboarding_sessions.owner_answers`
+(risposte raccolte dal system owner), `onboarding_chat_checkpoint.updated_at`
+(ultima attività della chat) e `onboarding_sessions.design_generated_at` (ultimo
+Solution Design generato). Nei record già esistenti le date restano vuote, perché la data reale non è nota: la
+dashboard mostra "Unknown" / "Not generated" finché la chat non viene ripresa o il
+design rigenerato.
+
+### Dashboard admin: clienti, filtri e azioni
+
+- **Overview**: contatori (clienti, sistemi, critici, azioni da fare), pannello
+  **Clients** con lo stato di ogni cliente (*To review*, *Interview in progress*,
+  *Ready for design*, *Design generated*), **Priority queue**, riquadro **To do**,
+  connettori e interview recenti. Le card affiancate hanno sempre la stessa
+  altezza e gli elenchi sono paginati.
+- **Interviews**: ricerca e filtri per cliente, connettore, criticità, stato
+  (*In progress*, *Stalled*, *Completed*) e azione da fare, con ordinamento. I
+  filtri sono nell'URL, quindi i link si possono condividere (es.
+  `/interviews?company=ACME&crit=high`); cliente e connettore nelle tabelle sono
+  cliccabili e filtrano.
+- **Dettaglio interview** apribile da ogni elenco di ogni pagina, cliccando la riga;
+  l'URL (`?session=ID` o `?thread=ID`) apre direttamente l'interview.
+- **Clients**: colonna *Solution Design* con la data dell'ultima generazione;
+  `outdated` se dopo è stata salvata una risposta del system owner o rifatta la
+  revisione delle risposte. La ricerca si può passare nell'URL (`?q=`).
+- Un'interview in corso è *stalled* se non ha attività da 7 giorni; il valore si
+  cambia con `STALLED_DAYS` nel `.env` (opzionale).
 
 ### Interviste di esempio
 

@@ -138,6 +138,9 @@ class GenerationRouteTests(TestCase):
         self.assertEqual(headings[-1], 'Appendix: Onboarding Interview Record')
         self.assertEqual([c.text for c in doc.tables[-1].rows[1].cells], ['1', 'Q?', 'A'])
         self.assertEqual(response.headers['X-Interview-Facts'], '0/0')
+        generated = {row['target_system']: row['design_generated_at'] for row in self.client.get('/api/sessions').json}
+        self.assertIsNotNone(generated['Corp AD'])
+        self.assertIsNone(generated['HR DB'])  # only the generated system is marked
         self.assertEqual(self.client.post('/api/generate-solution-design/3').status_code, 400)
         self.assertEqual(self.client.post('/api/generate-solution-design/99').status_code, 404)
 
@@ -152,6 +155,10 @@ class GenerationRouteTests(TestCase):
         self.assertEqual(h1[-1], 'Appendix: Onboarding Interview Records')
         self.assertEqual(len(self.prompts), 2)
         self.assertTrue(all('SINGLE TARGET SYSTEM CHAPTER' in p for p in self.prompts))
+        generated = {row['target_system']: row['design_generated_at'] for row in self.client.get('/api/sessions').json}
+        self.assertIsNotNone(generated['Corp AD'])
+        self.assertIsNotNone(generated['HR DB'])
+        self.assertIsNone(generated['Nothing'])  # other clients are untouched
         self.assertEqual(self.client.post('/api/generate-all-solution-designs', json={}).status_code, 400)
         self.assertEqual(self.client.post('/api/generate-all-solution-designs', json={'company': 'Nobody'}).status_code, 404)
         self.assertEqual(self.client.post('/api/generate-all-solution-designs', json={'company': 'Empty'}).status_code, 400)

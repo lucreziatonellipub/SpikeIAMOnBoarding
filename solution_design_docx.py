@@ -396,9 +396,13 @@ def add_open_points(doc, review_items, heading_level=1):
     if not open_items:
         return
     doc.add_heading("Open points with the target system owner", level=heading_level)
-    add_inline(doc.add_paragraph(),
-               "The onboarding interview left the following points unclear or incomplete. "
-               "They must be confirmed with the target system owner before the design is finalised.")
+    if any(item.get("status") == "owner_answer_pending" for item in open_items):
+        explanation = ("Review the follow-up answers and confirm any remaining gaps with "
+                       "the target system owner before finalising the design.")
+    else:
+        explanation = ("The onboarding interview left the following points unclear or incomplete. "
+                       "They must be confirmed with the target system owner before the design is finalised.")
+    add_inline(doc.add_paragraph(), explanation)
     rows = [["#", "Topic", "What is missing", "Question to ask"]]
     for n, item in enumerate(open_items, start=1):
         rows.append([str(n), item.get("question", ""), item.get("reason") or "",
@@ -419,7 +423,7 @@ def add_interview_record(doc, answers, title, heading_level=1, page_break=True):
         doc.add_page_break()
     doc.add_heading(title, level=heading_level)
     add_inline(doc.add_paragraph(),
-               "Answers given by the target system owner during the onboarding interview, reported verbatim. "
+               "Answers collected during the onboarding interview and any owner follow-up. "
                "They are the source of every customer-specific statement in this document.")
     _table(doc, rows)
     table = doc.tables[-1]

@@ -102,6 +102,12 @@ def install_sidebar_progress():
 
     config.ui.custom_js = "/public/sidebar-progress.js?v=3"
     config.ui.custom_css = "/public/sidebar-progress.css?v=3"
+    # Login panel: Spike background instead of the cropped, darkened favicon. Chainlit adds the
+    # filter as CSS classes and falls back to "brightness-[0.2] grayscale" when it is empty,
+    # so a class with no styles keeps the image as it is.
+    config.ui.login_page_image = "/public/login-background.svg?v=1"
+    config.ui.login_page_image_filter = "spike-login-image"
+    config.ui.login_page_image_dark_filter = "spike-login-image"
     if not any(route.name == "onboarding_sidebar_progress" for route in app.routes):
         app.add_api_route(
             f"{config.run.root_path}/onboarding/progress",

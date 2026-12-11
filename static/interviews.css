@@ -63,6 +63,15 @@
 .clarify-status { font-family:var(--font-mono); font-size:11px; color:var(--text-muted); }
 .clarify-status[data-status="vague"],.clarify-status[data-status="missing"] { color:var(--accent-danger); }
 .clarify-status[data-status="partial"] { color:var(--cluster-sap); }
+.owner-answer-editor { margin-top:12px; }
+.owner-answer-editor summary { cursor:pointer; color:var(--accent-primary); width:fit-content; font-size:.84rem; }
+.owner-answer-editor form { margin-top:10px; }
+.owner-answer-editor label { display:block; font-size:.82rem; color:var(--text-secondary); }
+.owner-answer-editor textarea { display:block; margin:6px 0 10px; resize:vertical; }
+.owner-answer-editor .owner-answer-error { color:var(--accent-danger); }
+.owner-answer-error:empty { display:none; }
+.owner-answer-saved { margin-top:12px; padding:10px 12px; border-left:2px solid var(--accent-primary); background:var(--bg-secondary); }
+.owner-answer-saved h5 { margin:0 0 4px; font-size:.8rem; }
 @media(max-width:800px) {
   #sessionModal { padding:10px; }
   #sessionModal .interview-dialog { width:100%; height:94vh; }

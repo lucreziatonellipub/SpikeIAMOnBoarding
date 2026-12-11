@@ -5,7 +5,9 @@ only need `git pull` and a restart: no manual migration step.
 
 Every step is idempotent and only adds things:
 - creates missing tables (Base.metadata.create_all);
-- adds the score columns and their checks to existing tables;
+- adds the score columns and their checks to existing tables, plus the
+  last-activity and Solution Design timestamps (left empty for older rows:
+  their real date is unknown);
 - fills Question.criticality_score from seed.py where it is still empty,
   without overwriting values an admin has already set;
 - computes completeness_score for interviews completed before the column
@@ -43,6 +45,9 @@ ADDED_COLUMNS = [
     ("onboarding_sessions", "suggested_criticality", "NUMERIC(5, 2)",
      "ck_session_suggested_criticality", "suggested_criticality BETWEEN 0 AND 100"),
     ("onboarding_sessions", "answer_review", "JSON", None, None),
+    ("onboarding_sessions", "owner_answers", "JSON", None, None),
+    ("onboarding_sessions", "design_generated_at", "TIMESTAMP", None, None),
+    ("onboarding_chat_checkpoint", "updated_at", "TIMESTAMP", None, None),
 ]
 
 _lock = threading.Lock()
